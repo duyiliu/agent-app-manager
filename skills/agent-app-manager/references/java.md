@@ -30,7 +30,7 @@
 
 - `mode: jrebel` 时先确认日志出现 JRebel banner/监控目录；`mode: java` 跳过该步。再确认应用自身就绪消息（如 started 日志）或项目明确的 readiness 接口，并核对目标端口监听。端口开放或通用 health 成功只说明进程存活，不足以证明业务功能生效。
 - `mode: jrebel` 下 Java 类变更查看 `Reloading class ...` 等日志；mapper XML 是否热加载取决于项目插件配置，查看 `Reloading SQL maps`。若未出现热加载日志，先检查产物同步和监控目录，不直接断言启动失败。`mode: java` 没有热加载，验证方式只能是重新编译并重启，重启前说明服务中断影响。
-- JRebel 自身的许可证和 agent 错误优先从实际配置的 `REBEL_BASE` / `-Drebel.base` 下查找 `jrebel.log`；若未单独配置，Windows 默认位置通常为 `%USERPROFILE%\.jrebel\jrebel.log`，Linux/macOS 为 `~/.jrebel/jrebel.log`。
+- JRebel 自身的许可证和 agent 错误优先从实际配置的 `REBEL_BASE` / `-Drebel.base` 下查找 `jrebel.log`；若未单独配置，Windows 默认位置通常为 `%USERPROFILE%\.jrebel\jrebel.log`，Linux/macOS 为 `~/.jrebel/jrebel.log`。多 worktree 并行时可用 `-Drebel.log.file` 将日志指到当前实例自己的文件，避免多个实例写同一份日志。
 
 ## 4. 边界与故障
 
