@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { TERMINATE_WAIT_MS, COMMAND_DISCOVER_TIMEOUT_MS, EXIT, ManagerError } from './constants.mjs';
 import { sleepSync } from './proc.mjs';
+import { pythonInterpreterCandidates, probePython, versionSupported, describeTried } from './python.mjs';
 
 const PROC = '/proc';
 const PIDFD_TERMINATE = fileURLToPath(new URL('../linux/pidfd-terminate.py', import.meta.url));
@@ -116,36 +117,52 @@ export function verify(pid, expected) {
 
 // pidfd 终止原语：helper 先 pidfd_open 锚定进程实例，再核验记录身份，最后在同一
 // pidfd 上发信号并等待退出——PID 复用无法进入核验→发信号这个窗口。sig 为信号名。
+// 解释器按 python.mjs 的候选序（python3 → python3.<minor> 最高版本 → python）逐个尝试，
+// 只接受 3.9+：低版本跳过继续找，绝不靠 python 兜底到 2.x 后误报成功。
 function pidfdTerminate(pid, expected, waitMs, sig, freeze = false) {
+  const tried = [];
+  const candidates = pythonInterpreterCandidates();
   let lastError = null;
-  for (const python of ['python3', 'python']) {
-    const r = spawnSync(python, [PIDFD_TERMINATE, String(pid), String(expected.creationFileTime), String(expected.image), String(waitMs), sig, freeze ? '1' : '0'],
+  for (const cand of candidates) {
+    const probe = probePython(cand.exe);
+    if (!versionSupported(probe) || !probe.pidfd) {
+      tried.push({ exe: cand.exe, ...(probe.version ? { version: probe.version } : {}), reason: probe.error ?? (versionSupported(probe) ? '缺少 pidfd API' : `版本 ${probe.version} 低于 3.9`) });
+      continue;
+    }
+    const r = spawnSync(cand.exe, [PIDFD_TERMINATE, String(pid), String(expected.creationFileTime), String(expected.image), String(waitMs), sig, freeze ? '1' : '0'],
       { encoding: 'utf8', timeout: Math.max(0, waitMs) + 5000, windowsHide: true, maxBuffer: 64 * 1024 });
-    if (r.error?.code === 'ENOENT') continue;
+    if (r.error?.code === 'ENOENT') {
+      tried.push({ exe: cand.exe, version: probe.version, reason: '无法执行（ENOENT）' });
+      continue;
+    }
     if (r.error) {
       lastError = r.error.message;
+      tried.push({ exe: cand.exe, version: probe.version, reason: r.error.message });
       break;
     }
     if (r.status !== 0) {
       lastError = (r.stderr || `helper exited with code ${r.status}`).trim();
+      tried.push({ exe: cand.exe, version: probe.version, reason: lastError });
       break;
     }
     try {
       const result = JSON.parse((r.stdout || '').trim());
       if (result.code === 'pidfdUnsupported') {
         lastError = result.message;
+        tried.push({ exe: cand.exe, version: probe.version, reason: result.message ?? '内核不支持 pidfd' });
         continue;
       }
       return result;
     } catch (error) {
       if (error instanceof ManagerError) throw error;
       lastError = `无法解析 pidfd 终止结果：${(r.stdout || '').trim()}`;
+      tried.push({ exe: cand.exe, version: probe.version, reason: lastError });
       break;
     }
   }
   throw new ManagerError('PIDFD_UNAVAILABLE',
-    `安全终止 Linux 受管进程需要 Python 3.9+、pidfd_open 与 pidfd_send_signal；${lastError ?? '未找到 python3/python'}`,
-    EXIT.DEPENDENCY);
+    `安全终止 Linux 受管进程需要 Python 3.9+、pidfd_open 与 pidfd_send_signal；已尝试：${describeTried(tried, candidates.length)}${lastError ? `；最终原因：${lastError}` : ''}`,
+    EXIT.DEPENDENCY, { tried });
 }
 
 export function terminate(pid, expected, waitMs = TERMINATE_WAIT_MS, options = {}) {

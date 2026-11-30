@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { spawnPwsh, psProc, listDescendants as probeDescendants } from '../lib/probe.mjs';
+import { probePidfdSupport } from '../lib/python.mjs';
 
 export const isWindows = process.platform === 'win32';
 export const isLinux = process.platform === 'linux';
@@ -17,13 +18,10 @@ export function hasProcessProbe() {
   }
   if (isLinux) {
     try { fs.accessSync('/proc/self/stat', fs.constants.R_OK); } catch { return false; }
-    for (const python of ['python3', 'python']) {
-      const r = spawnSync(python, ['-c', 'import os,signal; fd=os.pidfd_open(os.getpid()); signal.pidfd_send_signal(fd, 0); os.close(fd)'],
-        { encoding: 'utf8', timeout: 10000 });
-      if (!r.error && r.status === 0) return true;
-      if (r.error?.code !== 'ENOENT') return false;
-    }
-    return false;
+    // 与产品同一解释器选择口径（python3 → python3.<minor> 最高版本 → python，只接受 3.9+）：
+    // 只认 python3/python 会把「只有版本化解释器」的机器（如只有 /root/.local/bin/python3.11）
+    // 误判为无探针而整批跳过，反而掩盖真实的 pidfd 能力。
+    return probePidfdSupport().ok;
   }
   return false;
 }
