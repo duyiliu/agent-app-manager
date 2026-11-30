@@ -11,7 +11,7 @@
 3. **[项目] 应用入口**：搜索本仓库源码内的 `@SpringBootApplication`、`@SpringBootConfiguration`、`public static void main` 或 Kotlin `fun main`，再对照构建插件、启动脚本、manifest、已有启动日志确认。唯一候选可自动采用；多个候选时结合模块/配置作判断，仍无法唯一确定则报告候选并停止，不任意选主类。
 4. **[比对] JDK**：先从仓库约定、Maven/Gradle toolchain、`maven.compiler.release`/`java.version`、`.java-version`/`.sdkmanrc` 取得项目要求；再检查 `JAVA_HOME`、PATH 与启动脚本实际选用的 `java` 得到本机事实。两者不一致或无法确认时报告，不硬编码本机 java.exe 路径，也不改环境来掩盖不匹配。
 5. **[比对] 端口与 profile**：检查 `application*.yml`/`.properties`、环境变量示例、启动参数、容器配置和脚本，取得声明值；实际监听端口只能在启动前探测。若端口由 Nacos、环境变量、远程配置或启动参数决定且本地值无法确认，列出不确定项，不把默认端口冒充为有效端口。
-6. **[比对] JRebel 监控目录**：仅当项目证据表明已配置 JRebel（既有启动脚本引用 `-agentpath`/`-javaagent` rebel、仓库内已有 `rebel.xml`、构建文件含 JRebel 插件配置）或用户明确要求 JRebel 时，候选方案才包含它，本项才有检查对象；否则跳过，`mode: java` 即可，不为此补齐环境。命令行启动需要运行 classpath 上存在有效 `rebel.xml`：检查文件是否存在、`<dir>` 是否覆盖目标模块的类与资源目录，并核对该目录与当前构建产物目录一致；同时检查 Maven/Gradle JRebel 插件能否生成。若缺失或路径不匹配，先报告拟采用的生成方式、文件路径和改动摘要；生成插件配置或手工创建/修改项目文件前必须取得用户明确授权。授权前停在方案，不启动并声称热加载已就绪。
+6. **[比对] JRebel 监控目录**：仅当项目证据表明已配置 JRebel（既有启动脚本引用 `-agentpath`/`-javaagent` rebel、仓库内已有 `rebel.xml`、构建文件含 JRebel 插件配置）或用户明确要求 JRebel 时，候选方案才包含它，本项才有检查对象；否则跳过，`mode: java` 即可，不为此补齐环境。命令行启动需要运行 classpath 上存在有效 `rebel.xml`：检查文件是否存在、`<dir>` 是否覆盖目标模块的类与资源目录，并核对该目录与当前构建产物目录一致；同时检查 Maven/Gradle JRebel 插件能否生成。`mode: jrebel` 启动时 manager 会再核对一次 classpath 上（`-cp`/`-classpath` 目录条目）的 `rebel.xml`：`<dir name=...>` 解析后落在应用 `root` 之外时输出跨 worktree 串类风险警告（相对路径按 rebel.xml 所在目录解析，找不到文件不提示，jar 内不解析），**只提示，不修改项目文件也不阻断启动**。若缺失或路径不匹配，先报告拟采用的生成方式、文件路径和改动摘要；生成插件配置或手工创建/修改项目文件前必须取得用户明确授权。授权前停在方案，不启动并声称热加载已就绪。
 7. **[比对] 框架插件与 JVM 参数**：从依赖/插件配置识别 Spring Boot、DevTools、MyBatis-Plus 等；插件文件是否存在、路径是否对应当前机器则属环境事实。只在确实适用且插件文件存在时加对应参数；路径使用环境变量或已确认的本机安装位置，不照抄其他项目绝对路径。MyBatis-Plus 桥接插件缺失时默认告警并可继续 Java 类热加载；只有用户明确要求验证 mapper XML 热加载时，才将缺插件视为该项验证的阻塞。
 8. **[比对] 日志和就绪标记**：日志路径、就绪消息与健康检查接口来自项目配置和脚本；当前批次日志文件是否存在、就绪探针此刻是否可达属本机事实。日志入口（`manager ui` / `manager logs`）与就绪探针都必须针对当前仓库和当前应用。
 
@@ -30,7 +30,7 @@
 
 - `mode: jrebel` 时先确认日志出现 JRebel banner/监控目录；`mode: java` 跳过该步。再确认应用自身就绪消息（如 started 日志）或项目明确的 readiness 接口，并核对目标端口监听。端口开放或通用 health 成功只说明进程存活，不足以证明业务功能生效。
 - `mode: jrebel` 下 Java 类变更查看 `Reloading class ...` 等日志；mapper XML 是否热加载取决于项目插件配置，查看 `Reloading SQL maps`。若未出现热加载日志，先检查产物同步和监控目录，不直接断言启动失败。`mode: java` 没有热加载，验证方式只能是重新编译并重启，重启前说明服务中断影响。
-- JRebel 自身的许可证和 agent 错误优先从实际配置的 `REBEL_BASE` / `-Drebel.base` 下查找 `jrebel.log`；若未单独配置，Windows 默认位置通常为 `%USERPROFILE%\.jrebel\jrebel.log`，Linux/macOS 为 `~/.jrebel/jrebel.log`。多 worktree 并行时可用 `-Drebel.log.file` 将日志指到当前实例自己的文件，避免多个实例写同一份日志。
+- JRebel 自身的许可证和 agent 错误优先从实际配置的 `REBEL_BASE` / `-Drebel.base` 下查找 `jrebel.log`；若未单独配置，Windows 默认位置通常为 `%USERPROFILE%\.jrebel\jrebel.log`，Linux/macOS 为 `~/.jrebel/jrebel.log`。多 worktree 并行时可用 `-Drebel.log.file` 将日志指到当前实例自己的文件，避免多个实例写同一份日志：`mode: jrebel` 启动时若没有 `-Drebel.log.file` 且与其它 jrebel 登记共用同一 `rebel.base`，manager 会警告日志会混写、`Reloading` 行无法归因（只提示，不修改启动参数）。
 
 ## 4. 边界与故障
 

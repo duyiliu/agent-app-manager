@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import { spawnSync } from 'node:child_process';
 import { registryPath, runtimePath, readRegistry, readRuntimeStrict } from '../store.mjs';
 import { usageError } from '../errors.mjs';
 import { verifyRun, verifyRuns, portOccupants, tcpListening, listListeningPorts, listListeningPortsBatch, cacheVerifyResult, interpretVerifyResult, probeComposite, spawnPwsh } from '../probe.mjs';
@@ -13,6 +12,7 @@ import { decodeText } from '../decode.mjs';
 import { RUN_LOG_MAX_BYTES } from '../desc.mjs';
 import { readinessTimeoutError, conflictError } from '../errors.mjs';
 import { bootId } from '../proc-linux.mjs';
+import { probePidfdSupport } from '../python.mjs';
 import { displayEnv } from '../env.mjs';
 import { DEFAULT_MAX_RESTARTS, DEFAULT_BACKOFF_MS } from '../restart.mjs';
 import { sampleRunResources, recordRunResourcePeaks } from '../resources.mjs';
@@ -111,21 +111,10 @@ export function cmdDoctor(ctx) {
     ? (() => { try { fs.accessSync('/proc/self/stat', fs.constants.R_OK); return true; } catch { return false; } })()
     : null;
   // Linux 受管终止/等待走 python pidfd（proc-linux.mjs pidfdTerminate）：
-  // 缺 python3 或 pidfd API 不可用时 terminate 一律 DEPENDENCY 拒绝，doctor 提前报告。
-  const pidfdProbe = isLinux
-    ? (() => {
-        for (const python of ['python3', 'python']) {
-          const r = spawnSync(python, ['-c',
-            'import os,signal,sys; fd=os.pidfd_open(os.getpid()); signal.pidfd_send_signal(fd, 0); os.close(fd); print(sys.version.split()[0])'],
-            { encoding: 'utf8', timeout: 10000 });
-          if (r.error?.code === 'ENOENT') continue;
-          if (r.error) return { ok: false, exe: python, error: r.error.message };
-          if (r.status !== 0) return { ok: false, exe: python, error: (r.stderr || `exit ${r.status}`).trim() };
-          return { ok: true, exe: python, version: String(r.stdout ?? '').trim() };
-        }
-        return { ok: false, exe: null, error: '未找到 python3/python' };
-      })()
-    : null;
+  // 缺可用解释器或 pidfd API 不可用时 terminate 一律 DEPENDENCY 拒绝，doctor 提前报告。
+  // 解释器按 python.mjs 的候选序（python3 → python3.<minor> 最高版本 → python）选择，
+  // 只接受 3.9+，因此这里直接输出实际选中的解释器路径与版本，便于定位版本化解释器环境。
+  const pidfdProbe = isLinux ? probePidfdSupport() : null;
   if (pidfdProbe && !pidfdProbe.ok) {
     problems.push({ file: '(dependency)', code: 'DEPENDENCY', message: `Linux 受管 terminate/wait 需要 python3>=3.9 与 pidfd API（os.pidfd_open / signal.pidfd_send_signal）：${pidfdProbe.error}` });
   }
@@ -322,8 +311,23 @@ export function cmdList(ctx) {
       } catch { /* 端口枚举失败不阻断 list；UI 回退 expectedPort */ }
     }
   }
+  // expectedPort 重复声明提示：注册表里多条登记声明同一端口时 start 才撞，list 不提示就发现不了。
+  // 只读计算、不写注册表、不阻断任何操作；冲突端口与涉及应用一并标出。
+  const byPort = new Map();
+  for (const app of apps) {
+    if (!Number.isInteger(app.expectedPort)) continue;
+    if (!byPort.has(app.expectedPort)) byPort.set(app.expectedPort, []);
+    byPort.get(app.expectedPort).push({ appId: app.appId, alias: app.alias });
+  }
+  const expectedPortDuplicates = [...byPort.entries()]
+    .filter(([, owners]) => owners.length > 1)
+    .sort((a, b) => a[0] - b[0])
+    .map(([port, owners]) => ({ port, apps: owners }));
   if (!apps.length) return { apps: [], note: '注册表为空：尚无由本 Skill 启动并记录的应用' };
-  return { apps: rows };
+  return {
+    apps: rows,
+    ...(expectedPortDuplicates.length ? { expectedPortDuplicates } : {}),
+  };
 }
 
 function extractJrebelEvidence(home, appId, cur) {
@@ -352,24 +356,46 @@ const readyRe = (pattern) => {
   return r;
 };
 
+// 日志尾部就绪证据：与 status --ready 同一口径（readTailLines 尾部窗口 + 正则首命中）。
+// 等待器用增量扫描器避免错过早期标记，但增量扫描受 logMaxBytes 上限与轮转/截断影响；
+// 判定 READY 时再按本口径补一次，使 --wait-ready 与紧随其后的 status --ready 证据集一致。
+function logPatternEvidenceFromTail(home, app, cur) {
+  const evidence = [];
+  if (!app.readyLogPattern || !cur?.runId) return evidence;
+  const re = readyRe(app.readyLogPattern);
+  const dir = path.join(home, 'logs', app.appId);
+  for (const stream of ['stdout', 'stderr']) {
+    let line = null;
+    try {
+      // 复用 readTailLines：UTF-8 边界探测/GBK 回退与 logs 命令同口径（#82-B3），
+      // 窗口上限沿用原 512KB 语义。
+      line = readTailLines(path.join(dir, `${cur.runId}.${stream}.log`), MAX_LOG_LINES, 512 * 1024)
+        .lines.find((l) => re.test(l));
+    } catch { /* 批次日志尚不存在 */ }
+    if (line != null) evidence.push({ kind: 'logPattern', stream, matched: line.slice(0, 200) });
+  }
+  return evidence;
+}
+
+// 证据合并：同一类证据（kind + stream + 匹配行 / http url + status）只保留一条，先出现的优先。
+function mergeEvidence(...lists) {
+  const out = [];
+  const seen = new Set();
+  for (const item of lists.flat()) {
+    if (!item) continue;
+    const key = `${item.kind}|${item.stream ?? ''}|${item.matched ?? ''}|${item.url ?? ''}|${item.status ?? ''}|${item.error ?? ''}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(item);
+  }
+  return out;
+}
+
 async function readinessCheck(home, app, cur, opts = {}) {
   const evidence = [...(opts.logEvidence ?? [])];
   // opts.logEvidence 由等待器提供时表示已从批次日志起点增量扫描，避免 status 的
   // 5000 行尾部窗口漏掉早期标记；undefined 表示 status --ready 的既有尾读语义。
-  if (opts.logEvidence === undefined && app.readyLogPattern && cur?.runId) {
-    const re = readyRe(app.readyLogPattern);
-    const dir = path.join(home, 'logs', app.appId);
-    for (const stream of ['stdout', 'stderr']) {
-      let line = null;
-      try {
-        // 复用 readTailLines：UTF-8 边界探测/GBK 回退与 logs 命令同口径（#82-B3），
-        // 窗口上限沿用原 512KB 语义。
-        line = readTailLines(path.join(dir, `${cur.runId}.${stream}.log`), MAX_LOG_LINES, 512 * 1024)
-          .lines.find((l) => re.test(l));
-      } catch { /* 批次日志尚不存在 */ }
-      if (line != null) evidence.push({ kind: 'logPattern', stream, matched: line.slice(0, 200) });
-    }
-  }
+  if (opts.logEvidence === undefined) evidence.push(...logPatternEvidenceFromTail(home, app, cur));
   if (app.readyUrl) {
     try {
       const r = await fetch(app.readyUrl, { signal: AbortSignal.timeout(3000), redirect: 'manual' });
@@ -493,7 +519,12 @@ export async function waitForReady(home, app, cur, timeoutMs) {
     }
     last = await readinessCheck(home, app, cur, { logEvidence: scanLog() });
     const waitedMs = Date.now() - startedAt;
-    if (last.state === 'READY') return { ...last, waitedMs };
+    if (last.state === 'READY') {
+      // 报告口径统一：按 status --ready 的尾部读口径补一次日志证据（不重复请求 readyUrl），
+      // 避免 wait 只列 http、紧接着 status 却列出 logPattern+http。判定本身不变：
+      // 返回后应用才写出的标记仍只出现在 status（那是真实的时间差，不是口径不一致）。
+      return { ...last, evidence: mergeEvidence(last.evidence, logPatternEvidenceFromTail(home, app, cur)), waitedMs };
+    }
     if (waitedMs >= timeoutMs) {
       throw readinessTimeoutError(`${app.alias} 在 ${timeoutMs}ms 内未就绪（runId=${cur.runId}）；进程仍 RUNNING，可用 status --ready 继续核验`, {
         runId: cur.runId, pid: cur.pid, status: 'RUNNING', timeoutMs, waitedMs, readiness: last,

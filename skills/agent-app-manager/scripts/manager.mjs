@@ -102,6 +102,11 @@ function envWarnLine(names) {
     : null;
 }
 
+// JRebel 一致性提示（mode=jrebel）：只输出警告，不阻断启动、不修改 args/rebel.xml。
+function jrebelWarnLines(warnings) {
+  return (warnings ?? []).map((w) => `警告：${w.message}`);
+}
+
 function fmtBytes(n) {
   if (!Number.isFinite(n)) return '-';
   if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toFixed(1)}G`;
@@ -224,7 +229,11 @@ function renderHuman(command, data) {
         + exitText(a).padEnd(14) + String((a.tags ?? []).join(',') || '-').padEnd(18) + String(a.lastRunId ?? '-')
         + (a.error ? `\n  ! ${a.error}` : '')
         + (a.exitSummary ? `\n  exit: ${a.exitSummary}` : ''));
-      return [head, ...rows].join('\n');
+      // expectedPort 重复声明：只提示，不阻断启动、不写注册表（实际端口以进程监听为准）。
+      const dupWarnings = (data.expectedPortDuplicates ?? []).map((d) =>
+        `警告：expectedPort=${d.port} 被 ${d.apps.length} 条登记声明（${d.apps.map((a) => a.alias).join(', ')}）；`
+        + '同时启动会端口冲突，实际端口以进程监听为准（仅提示，不阻断任何操作）');
+      return [head, ...rows, ...dupWarnings].join('\n');
     }
     case 'port':
       return [`端口 ${data.port}`, ...data.occupants.map((p) => `PID=${p.pid} process=${p.processName ?? '-'} path=${p.executablePath ?? '-'} started=${p.startedAt ?? '-'} identity=${p.identity?.result ?? 'unknown'}`), data.note].join('\n');
@@ -276,6 +285,7 @@ function renderHuman(command, data) {
         `run=${data.runId} pid=${data.pid} status=${data.status}`,
         data.dependsOn ? `依赖先行：已启动 ${data.dependsOn.started.join(',') || '无'}${data.dependsOn.skipped.length ? `；已在运行 ${data.dependsOn.skipped.join(',')}` : ''}` : null,
         envWarnLine(data.envWarnings),
+        ...jrebelWarnLines(data.jrebelWarnings),
         data.readiness ? `readiness=${data.readiness.state} waited=${data.readiness.waitedMs}ms evidence=${JSON.stringify(data.readiness.evidence)}` : null,
         data.portEvidence?.forced ? data.portEvidence.note : null,
         data.abandonedRunId ? `已显式放弃未结记录 run=${data.abandonedRunId}（${data.abandonedReason}），证据保留在 prevRuns` : null,
@@ -333,6 +343,7 @@ function renderHuman(command, data) {
       return [
         `restart ${data.alias}: stop=${data.stop.result} → start run=${data.start.runId} pid=${data.start.pid} status=${data.start.status}`,
         envWarnLine(data.start.envWarnings),
+        ...jrebelWarnLines(data.start.jrebelWarnings),
         data.start.readiness ? `readiness=${data.start.readiness.state} waited=${data.start.readiness.waitedMs}ms evidence=${JSON.stringify(data.start.readiness.evidence)}` : null,
         `stdout=${data.start.logPaths.stdout}`,
         data.start.portEvidence?.forced ? data.start.portEvidence.note : null,
@@ -374,6 +385,7 @@ function renderBatch(command, data) {
       lines.push(...renderHuman('status', r).split('\n').map((line) => `- ${line}`));
     } else if (command === 'start' || command === 'start-new') {
       lines.push(`- ${r.alias} (${r.appId}) RUNNING run=${r.runId} pid=${r.pid}`);
+      for (const w of r.jrebelWarnings ?? []) lines.push(`  警告：${w.message}`);
     } else if (command === 'stop') {
       lines.push(`- ${r.alias} (${r.appId}) ${r.result}${r.runId ? ` run=${r.runId}` : ''}${r.treeKilled?.length ? ` 后代已终止 ${r.treeKilled.length} 个` : ''}`);
     } else if (command === 'restart') {

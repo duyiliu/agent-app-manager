@@ -59,6 +59,33 @@ const cli = (args, timeout = 60000) => new Promise((resolve) => {
 });
 const alias = (name) => descFile({ alias: name });
 
+// 把就绪标记写进当前批次 stdout 日志（取最近修改的 *.stdout.log），模拟 log-writer 在
+// 就绪探测期间才把标记落盘：等待器的增量扫描本轮已读过该文件，只有尾部复读能看到。
+const appendMarkerToNewestLog = (marker) => {
+  let newest = null;
+  let newestAt = 0;
+  const logsRoot = path.join(home, 'logs');
+  let apps = [];
+  try { apps = fs.readdirSync(logsRoot); } catch { return false; }
+  for (const appId of apps) {
+    let names = [];
+    try { names = fs.readdirSync(path.join(logsRoot, appId)); } catch { continue; }
+    for (const name of names) {
+      if (!name.endsWith('.stdout.log')) continue;
+      const file = path.join(logsRoot, appId, name);
+      try {
+        const st = fs.statSync(file);
+        if (st.mtimeMs > newestAt) { newestAt = st.mtimeMs; newest = file; }
+      } catch { /* 已轮转 */ }
+    }
+  }
+  if (!newest) return false;
+  try {
+    fs.appendFileSync(newest, `${marker}\n`);
+    return true;
+  } catch { return false; }
+};
+
 const aliases = [];
 const pids = [];
 let server = null;
@@ -189,6 +216,47 @@ try {
     assert.equal(st.json.data.status, 'RUNNING', 'restart 校验失败时不得先停旧实例');
     assert.equal((await cli(['stop', 'wait-plain'])).code, 0);
   });
+  await check('--wait-ready 与 status --ready 的日志证据口径一致（就绪探测期间才落盘的标记）', async () => {
+    const marker = 'FLUSH-DURING-PROBE-MARKER-77';
+    let appended = false;
+    const flushServer = http.createServer((req, res) => {
+      // 首次探测时日志可能尚未创建：先回 503，下一次探测才落盘标记并回 200。
+      if (!appended) appended = appendMarkerToNewestLog(marker);
+      res.statusCode = appended ? 200 : 503;
+      res.end(appended ? 'ready' : 'starting');
+    });
+    await new Promise((resolve, reject) => {
+      flushServer.once('error', reject);
+      flushServer.listen(0, '127.0.0.1', resolve);
+    });
+    try {
+      const port = flushServer.address().port;
+      const r = await cli(['start-new', '--desc', descFile({
+        alias: 'wait-flush', entry: 'flush', readyLogPattern: marker,
+        readyUrl: `http://127.0.0.1:${port}/`,
+        args: ['-e', "console.log('boot');setInterval(()=>{},1000);"],
+      }), '--wait-ready', '--ready-timeout', '15000']);
+      aliases.push('wait-flush');
+      if (psMissing(r)) throw new Skip('缺 pwsh 7（进程探针）');
+      assert.equal(r.code, 0, r.text);
+      if (r.json?.data?.pid) pids.push(r.json.data.pid);
+      assert.equal(r.json.data.readiness.state, 'READY');
+      const waitLog = r.json.data.readiness.evidence.find((e) => e.kind === 'logPattern');
+      assert(waitLog, `--wait-ready 缺少 logPattern 证据：${JSON.stringify(r.json.data.readiness.evidence)}`);
+      assert(waitLog.matched.includes(marker), JSON.stringify(waitLog));
+      // 紧接着的 status --ready 必须给出同一集合：两边都含 logPattern + http
+      const st = await cli(['status', 'wait-flush', '--ready']);
+      assert.equal(st.code, 0, st.text);
+      const stKinds = st.json.data.readiness.evidence.map((e) => e.kind).sort();
+      const waitKinds = r.json.data.readiness.evidence.map((e) => e.kind).sort();
+      assert.deepEqual(stKinds, waitKinds, `证据口径不一致：wait=${JSON.stringify(waitKinds)} status=${JSON.stringify(stKinds)}`);
+      assert(stKinds.includes('logPattern') && stKinds.includes('http'), JSON.stringify(stKinds));
+      assert.equal((await cli(['stop', 'wait-flush'])).code, 0);
+    } finally {
+      await new Promise((resolve) => flushServer.close(resolve));
+    }
+  });
+
 } finally {
   for (const name of aliases) {
     try { await cli(['stop', name, '--tree'], 20000); } catch { /* 已退出 */ }

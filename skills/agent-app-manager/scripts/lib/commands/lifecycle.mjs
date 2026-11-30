@@ -9,6 +9,7 @@ import { withLock, withLockAsync, withRegistryLock } from '../locks.mjs';
 import { resolveAppId, writeRuntime, resolveUnresolvedRun, parseAckRunId, computeStatus } from '../runtime.mjs';
 import { launchManaged, cleanupWrapper } from '../launch.mjs';
 import { prepareLaunchEnv } from '../env.mjs';
+import { jrebelWarnings } from '../jrebel.mjs';
 import { parseNamed } from './common.mjs';
 import { parseReadyOptions, requireReadyEvidence, waitForReady, startReadyFields, cmdStatus } from './diagnose.mjs';
 
@@ -68,6 +69,8 @@ export async function cmdStartNew(ctx) {
       return a;
     });
     // 登记完成后即可在注册表中解析依赖：依赖先行，自身最后起（#150）
+    // JRebel 一致性提示在登记后按完整注册表计算：只输出警告，不改 args/rebel.xml、不阻断启动。
+    const jrebel = jrebelWarnings(app, readRegistry(ctx.home));
     const { depsStarted, depsSkipped } = await startDeps(ctx, appId, opts);
     const cur = await launchManaged(ctx.home, appId, app, { abandonRunId: abandon?.runId ?? null, preparedEnv });
     const readiness = readyOpts.waitReady
@@ -80,6 +83,7 @@ export async function cmdStartNew(ctx) {
       ...startReadyFields(readiness), logPaths: cur.logPaths,
       ...(depsStarted.length || depsSkipped.length ? { dependsOn: { started: depsStarted, skipped: depsSkipped } } : {}),
       ...(cur.envWarnings?.length ? { envWarnings: cur.envWarnings, ...(cur.envWarning ? { envWarning: cur.envWarning } : {}) } : {}),
+      ...(jrebel.length ? { jrebelWarnings: jrebel } : {}),
       ...(portEvidence ? { portEvidence } : {}),
       ...(abandon ? { abandonedRunId: abandon.runId, abandonedReason: 'abandoned-by-ack' } : {}),
       note: readiness
@@ -288,6 +292,8 @@ export async function cmdStart(ctx, ref) {
       endedPortOwner = result.result === 'terminated';
     }
     const portEvidence = portPrecheck(app, opts.has('--force'));
+    // JRebel 一致性提示：只读检查（共享 rebel.base / rebel.xml 落在 root 之外），不阻断启动。
+    const jrebel = jrebelWarnings(app, readRegistry(ctx.home));
     const appForLaunch = withRegistryLock(ctx.home, 'start', () => {
       const reg = readRegistry(ctx.home);
       const a = reg.apps[appId];
@@ -306,6 +312,7 @@ export async function cmdStart(ctx, ref) {
       runId: cur.runId, pid: cur.pid, status: 'RUNNING', managed: true,
       ...startReadyFields(readiness), logPaths: cur.logPaths,
       ...(cur.envWarnings?.length ? { envWarnings: cur.envWarnings, ...(cur.envWarning ? { envWarning: cur.envWarning } : {}) } : {}),
+      ...(jrebel.length ? { jrebelWarnings: jrebel } : {}),
       ...(depsStarted.length || depsSkipped.length ? { dependsOn: { started: depsStarted, skipped: depsSkipped } } : {}),
       ...(portEvidence ? { portEvidence } : {}),
       ...(abandon ? { abandonedRunId: abandon.runId, abandonedReason: 'abandoned-by-ack' } : {}),
@@ -677,13 +684,14 @@ export async function cmdRestart(ctx, ref) {
       return a;
     });
     const stopResult = stopCurrent(ctx.home, appId, app, rt, { tree: opts.has('--tree'), graceMs }); // 必须确认退出才继续；抛错则中止，绝不先起后停
+    const jrebel = jrebelWarnings(appForLaunch, readRegistry(ctx.home));
     const cur = await launchManaged(ctx.home, appId, appForLaunch, { preparedEnv });
     const readiness = readyOpts.waitReady
       ? await waitForReady(ctx.home, appForLaunch, cur, readyOpts.timeoutMs)
       : null;
     return {
       appId, alias: app.alias, stop: stopResult,
-      start: { runId: cur.runId, pid: cur.pid, status: 'RUNNING', ...startReadyFields(readiness), logPaths: cur.logPaths, ...(cur.envWarnings?.length ? { envWarnings: cur.envWarnings, ...(cur.envWarning ? { envWarning: cur.envWarning } : {}) } : {}), ...(portEvidence ? { portEvidence } : {}) },
+      start: { runId: cur.runId, pid: cur.pid, status: 'RUNNING', ...startReadyFields(readiness), logPaths: cur.logPaths, ...(cur.envWarnings?.length ? { envWarnings: cur.envWarnings, ...(cur.envWarning ? { envWarning: cur.envWarning } : {}) } : {}), ...(jrebel.length ? { jrebelWarnings: jrebel } : {}), ...(portEvidence ? { portEvidence } : {}) },
       note: readiness
         ? '已确认旧实例退出后启动新实例并同步等待就绪；READY 证据不是业务功能验收'
         : '已确认旧实例退出后启动新实例；进程存活不等于业务就绪',
