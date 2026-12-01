@@ -255,3 +255,43 @@ npm run check     # build + test（= 一次全量）：提交前统一跑
 ## 开发边界
 
 Skill 负责理解目标项目；确定性脚本只负责需要可靠重复执行的操作。不要为了支持更多语言预先引入通用适配框架、Daemon、数据库或 MCP。跨项目能力的验收要求见 [design.md](docs/design.md)。
+
+## GitHub 开发工作流
+
+本项目采用 Issue-driven 开发模式，通过 GitHub CLI 完整自动化开发闭环。
+
+### 完整工作流
+
+1. Issue 认领与分支创建
+
+   git checkout -b issue/233-workflow-docs
+
+2. 本地开发与验证
+
+   npm run build
+   npm run check
+
+3. 提交与推送
+
+   git commit -m "docs(readme): 补充 GitHub 工作流说明"
+   git push origin issue/233-workflow-docs
+
+4. 创建 Pull Request
+
+   gh pr create -t "docs(readme): 补充 GitHub 工作流说明" -b "Closes #233"
+
+5. CI 验证与合并
+
+   gh pr merge --squash
+
+6. 清理工作分支
+
+   git checkout main
+   git pull origin main
+   git branch -d issue/233-workflow-docs
+
+### 工作流要点
+
+- 分支命名: issue/<号码>-<简述>
+- 提交前务必运行 npm run check 完整验证
+- PR 标题或描述包含 Closes #<号码> 时，PR 合并后 Issue 自动关闭
