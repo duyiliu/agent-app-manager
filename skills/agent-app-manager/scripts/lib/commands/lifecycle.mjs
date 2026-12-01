@@ -785,6 +785,10 @@ function batchAppsOrNotFound(home, tags) {
 }
 
 export async function cmdStartByTags(ctx, tags, cleanArgs = []) {
+  // stripTagArgs 不剥离 --dry-run，批量语义下逐条 dry-run 会假报成功：库层再挡一道。
+  if (cleanArgs.some((a) => a === '--dry-run' || a.startsWith('--dry-run='))) {
+    throw usageError('start --tag 不支持 --dry-run：请对单个应用先跑 start <alias> --dry-run 预览');
+  }
   const apps = batchAppsOrNotFound(ctx.home, tags);
   const reg = readRegistry(ctx.home);
   const batchIds = new Set(apps.map((a) => a.appId));
@@ -825,6 +829,10 @@ export function cmdStopByTags(ctx, tags, cleanArgs = []) {
 }
 
 export async function cmdRestartByTags(ctx, tags, cleanArgs = []) {
+  // 同上：--dry-run 逐条透传只会预览不执行，批量入口直接拒绝，文案与 CLI 层一致。
+  if (cleanArgs.some((a) => a === '--dry-run' || a.startsWith('--dry-run='))) {
+    throw usageError('restart --tag 不支持 --dry-run：请对单个应用先跑 restart <alias> --dry-run 预览');
+  }
   const parsed = parseNamed(cleanArgs, { '--force': 'flag', '--tree': 'flag', '--grace': 'value', '--no-ui': 'flag' });
   parseGraceMs(parsed);
   const apps = batchAppsOrNotFound(ctx.home, tags);
