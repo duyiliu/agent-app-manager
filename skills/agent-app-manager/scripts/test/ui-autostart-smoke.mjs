@@ -12,7 +12,7 @@ import net from 'node:net';
 import http from 'node:http';
 import assert from 'node:assert/strict';
 import { hasProcessProbe, killTree, isWindows } from './platform.mjs';
-import { runManager, waitLocksIdle } from './lib.mjs';
+import { runManager, runManagerAsync, waitLocksIdle } from './lib.mjs';
 
 const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'pr-ui-autostart-')));
 const proj = path.join(base, 'proj');
@@ -175,6 +175,32 @@ try {
     assert.equal(cli(home, ['list']).code, 0);
     assert.equal(cli(home, ['status', 'auto-app']).code, 0);
     assert.equal(await tcpOpen(uiPort), true);
+  });
+
+  await check('并发 start-new：后到者容忍端口已被占用，复用同一实例且不报错', async () => {
+    const h = newHome('home-race');
+    const port = await freePort();
+    const opts = { timeout: 120000, env: { AAM_UI_PORT: String(port) }, unsetEnv: ['AAM_NO_UI'] };
+    // 同一 root、不同 entry → 两个 appId：并发走各自的 per-app 锁，同时争抢同一个 ui 端口
+    const [a, b] = await Promise.all([
+      runManagerAsync(h, ['start-new', '--desc', descFile(h, { alias: 'race-a', entry: 'a' })], opts),
+      runManagerAsync(h, ['start-new', '--desc', descFile(h, { alias: 'race-b', entry: 'b' })], opts),
+    ]);
+    for (const r of [a, b]) {
+      assert.equal(r.code, 0, r.text);
+      if (r.json?.data?.pid) appPids.add(r.json.data.pid);
+      if (r.json?.data?.ui?.pid) uiPids.add(r.json.data.ui.pid);
+      assert.equal(r.json.data.uiWarning, undefined, `并发拉起失败被当成启动失败：${r.json.data.uiWarning}`);
+    }
+    const meta = await getJson(port);
+    assert.equal(meta?.status, 200, `并发后 ui 不可访问：${JSON.stringify(meta)}`);
+    assert.equal(await tcpOpen(port), true);
+    // 只有先到者能绑定端口：日志里只应有一条启动横幅（后到者的子进程以 PORT_IN_USE 退出）
+    await sleep(800);
+    const log = fs.readFileSync(path.join(h, 'logs', 'ui.log'), 'utf8');
+    assert.equal((log.match(/运行管理台/g) ?? []).length, 1, '并发时拉起了多个 ui 实例');
+    assert.equal(cli(h, ['stop', 'race-a']).code, 0);
+    assert.equal(cli(h, ['stop', 'race-b']).code, 0);
   });
 
   await check('start --dry-run 不拉起 ui', async () => {
