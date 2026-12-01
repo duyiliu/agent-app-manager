@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import http from 'node:http';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
@@ -74,6 +75,35 @@ try {
   await check('probeManagerUi：无监听时返回 false（不抛错）', async () => {
     assert.equal(await probeManagerUi(1), false); // 1 号端口不会是本机 ui
   });
+  // 401 探测矩阵：起一个本地应答器模拟各分支，验证 token 模式的实例认定
+  const withServer = async (handler, fn) => {
+    const srv = http.createServer(handler);
+    await new Promise((res) => srv.listen(0, '127.0.0.1', res));
+    try { await fn(srv.address().port); }
+    finally { await new Promise((res) => srv.close(res)); }
+  };
+  await check('probeManagerUi：401 + WWW-Authenticate: Bearer → 认定本实例（token 模式）', async () => {
+    // /api/meta 与 / 都回 401 且带 Bearer 质询：server.mjs 的 rejectUnauthorized 实际行为
+    await withServer((req, res) => {
+      res.writeHead(401, { 'WWW-Authenticate': 'Bearer', 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: { code: 'UNAUTHORIZED', message: '未授权' } }));
+    }, async (port) => {
+      assert.equal(await probeManagerUi(port), true, '401+Bearer 应被认定为本实例在运行');
+    });
+  });
+  await check('probeManagerUi：401 但无 Bearer 质询 → 非本实例（其他鉴权服务/代理）', async () => {
+    await withServer((req, res) => { res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="x"' }); res.end('nope'); }, async (port) => {
+      assert.equal(await probeManagerUi(port), false);
+    });
+    await withServer((req, res) => { res.writeHead(401); res.end('nope'); }, async (port) => {
+      assert.equal(await probeManagerUi(port), false);
+    });
+  });
+  await check('probeManagerUi：200 但非本实例内容 → false', async () => {
+    await withServer((req, res) => { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<html><body>other app</body></html>'); }, async (port) => {
+      assert.equal(await probeManagerUi(port), false);
+    });
+  });
   await check('ensureUi：已在运行 → 复用且不重复拉起', async () => {
     let spawned = 0;
     const r = await ensureUi({ home, port: 8199, probe: okProbe, spawnFn: () => { spawned++; return { pid: 1, logPath: uiLogPath(home) }; } });
@@ -138,6 +168,23 @@ try {
     assert.match(uiEnsureWarning(notReady), /未确认就绪/);
     assert.equal(UI_READY_TIMEOUT_MS >= 1000, true, '默认就绪等待应有足够余量');
   });
+  await check('子进程早退不空等满 waitMs：立即返回 start-failed', async () => {
+    // 端口被无关程序占用时 detached 子进程因 EADDRINUSE 瞬间退出，
+    // 轮询应发现子进程已死而提前放弃，而不是在 per-app 锁内空转满 waitMs。
+    const waitMs = 5000;
+    const t0 = Date.now();
+    const r = await ensureUi({
+      home, port: 8199, waitMs, probe: noProbe,
+      spawnFn: () => ({ pid: deadPid(), logPath: uiLogPath(home) }),
+    });
+    const elapsed = Date.now() - t0;
+    assert.equal(r.running, false);
+    assert.equal(r.reason, 'start-failed');
+    assert(elapsed < waitMs / 2, `子进程早退仍空等 ${elapsed}ms（应远小于 ${waitMs}ms）`);
+  });
+  // 竞态语义保持说明：探测在前、死亡检查在后——子进程死亡但首轮探测命中先到者时
+  // probe 先返回 true，该 already-running 复用路径由上方「并发」用例覆盖；
+  // 存活子进程探测持续落空仍等满 waitMs 由上方 not-ready 用例覆盖。
 
   // ---------- CLI 契约：--no-ui / AAM_NO_UI / --dry-run 在 dry-run 计划里可观测 ----------
   const appId = 'aensure';

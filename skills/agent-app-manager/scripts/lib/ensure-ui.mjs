@@ -56,13 +56,16 @@ export function uiEnsureDecision({ noUi = false, dryRun = false, env = process.e
 // 固定端口的占用探测：区分"已有 ui 实例"与"被其他程序占用"。
 // 优先 /api/meta（几十字节的版本化 JSON，#82-B4）；旧版实例无此端点时
 // 回退首页特征探测。连接失败一律按"非本实例"处理。
+// 令牌模式（--token）下 /api/meta 与 / 都回 401，但响应带 WWW-Authenticate: Bearer
+// 且体为本实例的登录引导页/UNAUTHORIZED 信封——401+Bearer 质询即可认定是本实例
+// 在运行（其他服务不会刻意模仿该质询头与本实例的回环绑定契约）。
 export function probeManagerUi(port, host = UI_DEFAULT_HOST) {
   const get = (p) => new Promise((resolve) => {
     const req = http.get({ host, port, path: p, timeout: 800 }, (res) => {
       let body = '';
       res.setEncoding('utf8');
       res.on('data', (d) => { body += d; });
-      res.on('end', () => resolve({ status: res.statusCode, body }));
+      res.on('end', () => resolve({ status: res.statusCode, body, headers: res.headers }));
     });
     req.on('timeout', () => { req.destroy(); resolve(null); });
     req.on('error', () => resolve(null));
@@ -77,6 +80,10 @@ export function probeManagerUi(port, host = UI_DEFAULT_HOST) {
     }
     if (meta == null) return false;
     const page = await get('/');
+    // 401 + Bearer 质询：本实例在令牌模式下运行。/ 与 /api/ 的 401 响应由
+    // manager-ui/server.mjs 的 rejectUnauthorized 统一带出 WWW-Authenticate: Bearer。
+    const bearer = (r) => Boolean(r && r.status === 401 && /^\s*Bearer\b/i.test(String(r.headers?.['www-authenticate'] ?? '')));
+    if (bearer(meta) || bearer(page)) return true;
     return Boolean(page && page.status === 200 && page.body.includes('id="roBanner"'));
   })();
 }
@@ -135,10 +142,15 @@ export function spawnUiDetached({ home, port = UI_DEFAULT_PORT, host = UI_DEFAUL
   return { pid: child.pid ?? null, logPath, args };
 }
 
-async function waitUiUp(port, waitMs, probe) {
+// 就绪轮询：先探测后检查存活。探测在前保证竞态语义——子进程因 EADDRINUSE 退出时，
+// 端口上先到者的实例仍能被探测到并按 already-running 复用；只有探测落空且子进程
+// 已退出（不可能再自行绑定端口）才提前放弃，不再空等满 waitMs（端口被无关程序占用
+// 时原本要在 per-app 锁内空转约 10s）。
+async function waitUiUp(port, waitMs, probe, childPid) {
   const deadline = Date.now() + Math.max(0, waitMs);
   for (;;) {
     if (await probe(port)) return true;
+    if (!pidAlive(childPid)) return false;
     if (Date.now() >= deadline) return false;
     await new Promise((r) => setTimeout(r, PROBE_INTERVAL_MS));
   }
@@ -164,7 +176,7 @@ export async function ensureUi({
     return { ...base, reason: 'spawn-failed', error: e?.message ?? String(e), logPath: uiLogPath(home) };
   }
   const withSpawn = { ...base, spawned: true, pid: spawned?.pid ?? null, logPath: spawned?.logPath ?? null };
-  const up = await waitUiUp(port, waitMs, probe);
+  const up = await waitUiUp(port, waitMs, probe, withSpawn.pid);
   if (up) {
     // 竞态：并发的另一个 start 先绑定端口时，本次子进程会因 EADDRINUSE 退出，
     // 此时复用先到者的实例，而不是报错（要求：后到者容忍端口已被占用）。
