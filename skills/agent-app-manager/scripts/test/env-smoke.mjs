@@ -9,6 +9,9 @@ import { hasProcessProbe, isWindows } from './platform.mjs';
 import { sleep, runManagerWithLockRetry } from './lib.mjs';
 import { SENSITIVE_ENV_NAME_RE, isSensitiveEnvName, displayEnv, envSecretWarnings } from '../lib/env.mjs';
 
+// 受管启动会自动拉起 manager ui（默认 8199）；冒烟默认关闭，自动拉起由 ui-autostart-smoke 专项覆盖。
+if (process.env.AAM_NO_UI == null) process.env.AAM_NO_UI = '1';
+
 const base = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-env-smoke-'));
 const proj = path.join(base, 'proj');
 fs.mkdirSync(proj, { recursive: true });

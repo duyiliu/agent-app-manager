@@ -14,6 +14,9 @@ import { MANAGER, sleep, runManager, runManagerWithLockRetry } from './lib.mjs';
 import { MANAGER_VERSION } from '../lib/constants.mjs';
 import { psProc, verifyRuns } from '../lib/probe.mjs';
 
+// 受管启动会自动拉起 manager ui（默认 8199）；冒烟默认关闭，自动拉起由 ui-autostart-smoke 专项覆盖。
+if (process.env.AAM_NO_UI == null) process.env.AAM_NO_UI = '1';
+
 const base = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-manager-smoke-'));
 const home = path.join(base, 'home');
 fs.mkdirSync(path.join(base, 'proj'), { recursive: true });

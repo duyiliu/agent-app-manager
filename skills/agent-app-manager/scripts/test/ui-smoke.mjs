@@ -14,6 +14,9 @@ import { hasProcessProbe, isWindows, killTree } from './platform.mjs';
 import { MANAGER, runManagerAsync } from './lib.mjs';
 import { psProc } from '../lib/probe.mjs';
 
+// 受管启动会自动拉起 manager ui（默认 8199）；冒烟默认关闭，自动拉起由 ui-autostart-smoke 专项覆盖。
+if (process.env.AAM_NO_UI == null) process.env.AAM_NO_UI = '1';
+
 const base = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-ui-smoke-'));
 const home = path.join(base, 'home');
 const proj = path.join(base, 'proj');

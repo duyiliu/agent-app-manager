@@ -90,11 +90,14 @@ Standalone JRebel 不依赖 IDE 插件；安装路径、`REBEL_HOME`/`REBEL_BASE
 - 多 worktree 必须核对服务端口属于本次受管进程（或有完整身份证据的服务后代），再解释 HTTP 就绪结果；`--wait-ready` 不自动证明端口归属。多监听端口时根据服务证据选业务入口，不取 `actualPorts` 第一项。核验失败标未验证，不冒充可用。
 - 验证具体改动时，按用户要求调用业务接口或既有场景；不擅自执行全量测试、制造/清理业务数据。
 - Java/JRebel 的 banner、`Reloading class`、mapper XML 与 `jrebel.log` 位置见 [Java 启动参考](references/java.md) 第 3 节；`mode: java` 没有热加载，验证方式只能是重新编译并重启，重启前说明服务中断影响。
-- **统一日志网页（manager ui）**：本 Skill 执行任何受管操作（detect/start-new/start/stop/restart/record-unmanaged）时，先后台确保 ui 已运行并把固定地址 `http://127.0.0.1:8199` 交给用户，不等用户询问：
+- **统一日志网页（manager ui）**：受管 `start`/`start-new`/`restart` 在真正拉起应用之前会**自动确保 ui 已运行**（幂等：已在运行直接复用，未运行则 detached 后台拉起），所以不必先手工起 ui；把固定地址 `http://127.0.0.1:8199` 交给用户，不等用户询问。
+  - 关闭自动拉起：`--no-ui` 参数或 `AAM_NO_UI=1` 环境变量，两者任一存在即不拉起；`--dry-run` 一律不拉起。
+  - 拉起失败只警告、不阻断应用启动（JSON 带 `uiWarning`，退出码不变）；detached 实例的输出在数据目录 `<数据目录>/logs/ui.log`，失败时按该路径与日志尾部排查。
+  - `detect`/`status`/`list`/`logs`/`stop`/`remove` 等只读或停止类命令不会拉起 ui；需要页面时手工拉起：
   ```bash
-  node "<当前实际安装的 agent-app-manager Skill 目录>/scripts/manager.mjs" ui [--port N]
+  node "<当前实际安装的 agent-app-manager Skill 目录>/scripts/manager.mjs" ui --detach
   ```
-  该命令前台常驻，须以 detached/后台方式拉起；退出码 3 表示已有实例，直接复用地址；启动前确认 `node --version` 可用。日志源、文件树、生命周期按钮、`?app=` 直达与安全边界详见 [manager 参考](references/manager.md) 第 7 节。
+  `--detach` spawn 后台实例后立即返回地址（父进程退出后 ui 继续存活）；已在运行则打印地址并返回退出码 3，直接复用；不带 `--detach` 时前台常驻直到 Ctrl+C。启动前确认 `node --version` 可用。日志源、文件树、生命周期按钮、`?app=` 直达与安全边界详见 [manager 参考](references/manager.md) 第 7 节。
 - 无需网页时可跟踪最新日志：
   ```bash
   tail -f "$(ls -t .tmp/jrebel-local-*.stdout.log | head -1)" \
@@ -114,8 +117,9 @@ Standalone JRebel 不依赖 IDE 插件；安装路径、`REBEL_HOME`/`REBEL_BASE
 
 **管理台入口是每次汇报的固定项**，不要等用户问。口径：
 
-- ui 未运行 → 先后台拉起（见上节），给出 `http://127.0.0.1:8199`（或 `--port` 端口），并说明可 `?app=<别名>` 直达某个应用；地址固定可收藏。
-- ui 已在运行 → 直接给同一固定地址。
+- 受管 `start`/`start-new`/`restart` 会自动确保 ui 已运行（幂等，失败只警告不阻断）：JSON 的 `ui` 字段区分本次是 `started`（已拉起）还是复用（`reason: already-running`），`uiWarning` 表示拉起失败或未确认就绪；报告里直接给 `http://127.0.0.1:8199`（或 `--port`/`AAM_UI_PORT` 端口），并说明可 `?app=<别名>` 直达某个应用；地址固定可收藏。
+- 只执行了 `detect`/`stop`/`remove` 等操作时 ui 不会被自动拉起；需要页面时用 `ui --detach` 拉起（已在运行直接复用地址）。
+- 用户明确要求不要网页时用 `--no-ui` 或 `AAM_NO_UI=1`，不要为了报告地址而无视。
 - 地址仅本机可达；页面可启停受管应用、日志可能含敏感信息，不转发、不写入文件、不贴进提交信息。
 
 ## 8. 跨项目管理（manager.mjs，多项目/跨会话）

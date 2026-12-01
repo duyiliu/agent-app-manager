@@ -10,6 +10,7 @@ import { resolveAppId, writeRuntime, resolveUnresolvedRun, parseAckRunId, comput
 import { launchManaged, cleanupWrapper } from '../launch.mjs';
 import { prepareLaunchEnv } from '../env.mjs';
 import { jrebelWarnings } from '../jrebel.mjs';
+import { ensureUi, uiEnsureDecision, uiEnsureWarning, uiLogPath, uiPortFromEnv, uiUrl } from '../ensure-ui.mjs';
 import { parseNamed } from './common.mjs';
 import { parseReadyOptions, requireReadyEvidence, waitForReady, startReadyFields, cmdStatus } from './diagnose.mjs';
 
@@ -38,10 +39,42 @@ function portPrecheck(app, force, ignorePid = null) {
   }
 }
 
+// ---------- 受管启动前的 manager ui 兜底 ----------
+// 受管启动（start-new/start/restart）在真正拉起应用之前做一次幂等 ensure-ui：
+// 已在运行直接复用地址，未运行则 detached 拉起。任何失败（spawn/探测/就绪超时）
+// 都只落成一条 uiWarning，绝不中止启动、绝不改变退出码。
+// 关闭开关：--no-ui 或 AAM_NO_UI（任一存在即不拉起）；--dry-run 一律不拉起。
+async function ensureUiBeforeLaunch(ctx, opts) {
+  const port = uiPortFromEnv();
+  const decision = uiEnsureDecision({ noUi: opts.has('--no-ui') });
+  if (!decision.ensure) return { ui: { ensure: false, reason: decision.reason, url: uiUrl(port) } };
+  let result;
+  try {
+    result = await ensureUi({ home: ctx.home, port });
+  } catch (e) {
+    result = { running: false, reason: 'ensure-failed', error: e?.message ?? String(e), url: uiUrl(port), port, logPath: uiLogPath(ctx.home) };
+  }
+  const ui = {
+    ensure: true, url: result.url ?? uiUrl(port), port: result.port ?? port,
+    started: result.started === true, reused: result.started !== true && result.running === true,
+    ...(result.reason ? { reason: result.reason } : {}),
+    ...(result.pid ? { pid: result.pid } : {}),
+    ...(result.logPath ? { logPath: result.logPath } : {}),
+  };
+  const warning = uiEnsureWarning(result);
+  return warning ? { ui, uiWarning: warning } : { ui };
+}
+
+// dry-run 计划里的同一判定：不拉起，只说明为什么不拉。
+function uiPlanFields(opts, dryRun) {
+  const decision = uiEnsureDecision({ noUi: opts.has('--no-ui'), dryRun });
+  return { ui: { ensure: decision.ensure, reason: decision.reason, url: uiUrl(uiPortFromEnv()) } };
+}
+
 export async function cmdStartNew(ctx) {
   const opts = parseNamed(ctx.rest, {
     '--desc': 'value', '--ack-unresolved': 'value', '--force': 'flag',
-    '--wait-ready': 'flag', '--ready-timeout': 'value',
+    '--wait-ready': 'flag', '--ready-timeout': 'value', '--no-ui': 'flag',
   });
   if (opts.positional.length) throw usageError(`无法识别的参数：${opts.positional[0]}`);
   const readyOpts = parseReadyOptions(opts);
@@ -72,6 +105,7 @@ export async function cmdStartNew(ctx) {
     // JRebel 一致性提示在登记后按完整注册表计算：只输出警告，不改 args/rebel.xml、不阻断启动。
     const jrebel = jrebelWarnings(app, readRegistry(ctx.home));
     const { depsStarted, depsSkipped } = await startDeps(ctx, appId, opts);
+    const uiEnsure = await ensureUiBeforeLaunch(ctx, opts); // 失败只警告，不阻断启动
     const cur = await launchManaged(ctx.home, appId, app, { abandonRunId: abandon?.runId ?? null, preparedEnv });
     const readiness = readyOpts.waitReady
       ? await waitForReady(ctx.home, app, cur, readyOpts.timeoutMs)
@@ -85,6 +119,7 @@ export async function cmdStartNew(ctx) {
       ...(cur.envWarnings?.length ? { envWarnings: cur.envWarnings, ...(cur.envWarning ? { envWarning: cur.envWarning } : {}) } : {}),
       ...(jrebel.length ? { jrebelWarnings: jrebel } : {}),
       ...(portEvidence ? { portEvidence } : {}),
+      ...uiEnsure,
       ...(abandon ? { abandonedRunId: abandon.runId, abandonedReason: 'abandoned-by-ack' } : {}),
       note: readiness
         ? '已同步等待就绪：进程 RUNNING 且已有 READY 证据；证据不是业务功能验收'
@@ -240,7 +275,7 @@ export async function cmdStart(ctx, ref) {
   if (!ref) throw usageError('start 需要 <alias|appId>');
   const opts = parseNamed(ctx.rest.slice(1), {
     '--ack-unresolved': 'value', '--force': 'flag', '--dry-run': 'flag',
-    '--wait-ready': 'flag', '--ready-timeout': 'value', '--kill-port-owner': 'value',
+    '--wait-ready': 'flag', '--ready-timeout': 'value', '--kill-port-owner': 'value', '--no-ui': 'flag',
   });
   if (opts.positional.length) throw usageError(`无法识别的参数：${opts.positional[0]}`);
   const readyOpts = parseReadyOptions(opts);
@@ -252,7 +287,7 @@ export async function cmdStart(ctx, ref) {
   if (opts.has('--dry-run')) {
     const plan = startDryRun(ctx, appId, reg0.apps[appId], opts, ackRunId);
     if (depOrder.length) plan.dependsOn = depOrder.map((id) => ({ appId: id, alias: reg0.apps[id]?.alias ?? id }));
-    return plan;
+    return { ...plan, ...uiPlanFields(opts, true) };
   }
   const { depsStarted, depsSkipped } = await startDeps(ctx, appId, opts, depOrder, reg0);
   return withLockAsync(ctx.home, appId, 'start', async () => {
@@ -303,6 +338,7 @@ export async function cmdStart(ctx, ref) {
       atomicWriteJson(registryPath(ctx.home), reg);
       return a;
     });
+    const uiEnsure = await ensureUiBeforeLaunch(ctx, opts); // 失败只警告，不阻断启动
     const cur = await launchManaged(ctx.home, appId, appForLaunch, { abandonRunId: abandon?.runId ?? null, preparedEnv });
     const readiness = readyOpts.waitReady
       ? await waitForReady(ctx.home, appForLaunch, cur, readyOpts.timeoutMs)
@@ -315,6 +351,7 @@ export async function cmdStart(ctx, ref) {
       ...(jrebel.length ? { jrebelWarnings: jrebel } : {}),
       ...(depsStarted.length || depsSkipped.length ? { dependsOn: { started: depsStarted, skipped: depsSkipped } } : {}),
       ...(portEvidence ? { portEvidence } : {}),
+      ...uiEnsure,
       ...(abandon ? { abandonedRunId: abandon.runId, abandonedReason: 'abandoned-by-ack' } : {}),
       note: readiness
         ? '复用已保存启动配置并同步等待就绪；READY 证据不是业务功能验收'
@@ -654,14 +691,14 @@ export async function cmdRestart(ctx, ref) {
   // --tree/--grace 透传给停旧实例那一步：等价于 stop --tree/--grace + start 的组合。
   const opts = parseNamed(ctx.rest.slice(1), {
     '--force': 'flag', '--tree': 'flag', '--grace': 'value', '--dry-run': 'flag',
-    '--wait-ready': 'flag', '--ready-timeout': 'value',
+    '--wait-ready': 'flag', '--ready-timeout': 'value', '--no-ui': 'flag',
   });
   if (opts.positional.length) throw usageError(`无法识别的参数：${opts.positional[0]}`);
   const graceMs = parseGraceMs(opts);
   const readyOpts = parseReadyOptions(opts);
   const reg0 = readRegistry(ctx.home);
   const appId = resolveAppId(reg0, ref);
-  if (opts.has('--dry-run')) return restartDryRun(ctx, appId, reg0.apps[appId], opts, graceMs);
+  if (opts.has('--dry-run')) return { ...restartDryRun(ctx, appId, reg0.apps[appId], opts, graceMs), ...uiPlanFields(opts, true) };
   return withLockAsync(ctx.home, appId, 'restart', async () => {
     const app = readRegistry(ctx.home).apps[appId];
     if (!app.exe && !app.command) throw conflictError('CONFIG_INVALID', `${app.alias} 为非受管登记，无可复用启动配置`);
@@ -683,6 +720,8 @@ export async function cmdRestart(ctx, ref) {
       atomicWriteJson(registryPath(ctx.home), reg);
       return a;
     });
+    // ui 兜底放在停旧实例之前：既不延长停机窗口，也保证新实例起来时管理台已可观察。
+    const uiEnsure = await ensureUiBeforeLaunch(ctx, opts); // 失败只警告，不阻断重启
     const stopResult = stopCurrent(ctx.home, appId, app, rt, { tree: opts.has('--tree'), graceMs }); // 必须确认退出才继续；抛错则中止，绝不先起后停
     const jrebel = jrebelWarnings(appForLaunch, readRegistry(ctx.home));
     const cur = await launchManaged(ctx.home, appId, appForLaunch, { preparedEnv });
@@ -692,6 +731,7 @@ export async function cmdRestart(ctx, ref) {
     return {
       appId, alias: app.alias, stop: stopResult,
       start: { runId: cur.runId, pid: cur.pid, status: 'RUNNING', ...startReadyFields(readiness), logPaths: cur.logPaths, ...(cur.envWarnings?.length ? { envWarnings: cur.envWarnings, ...(cur.envWarning ? { envWarning: cur.envWarning } : {}) } : {}), ...(jrebel.length ? { jrebelWarnings: jrebel } : {}), ...(portEvidence ? { portEvidence } : {}) },
+      ...uiEnsure,
       note: readiness
         ? '已确认旧实例退出后启动新实例并同步等待就绪；READY 证据不是业务功能验收'
         : '已确认旧实例退出后启动新实例；进程存活不等于业务就绪',
@@ -785,7 +825,7 @@ export function cmdStopByTags(ctx, tags, cleanArgs = []) {
 }
 
 export async function cmdRestartByTags(ctx, tags, cleanArgs = []) {
-  const parsed = parseNamed(cleanArgs, { '--force': 'flag', '--tree': 'flag', '--grace': 'value' });
+  const parsed = parseNamed(cleanArgs, { '--force': 'flag', '--tree': 'flag', '--grace': 'value', '--no-ui': 'flag' });
   parseGraceMs(parsed);
   const apps = batchAppsOrNotFound(ctx.home, tags);
   return runBatch('restart', tags, apps, (app) => cmdRestart({ ...ctx, rest: [app.alias, ...cleanArgs] }, app.alias));

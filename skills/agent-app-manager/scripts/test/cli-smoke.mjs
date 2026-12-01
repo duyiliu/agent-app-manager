@@ -13,6 +13,9 @@ import assert from 'node:assert/strict';
 import { hasProcessProbe, isWindows } from './platform.mjs';
 import { psProc } from '../lib/probe.mjs';
 
+// 受管启动会自动拉起 manager ui（默认 8199）；冒烟默认关闭，自动拉起由 ui-autostart-smoke 专项覆盖。
+if (process.env.AAM_NO_UI == null) process.env.AAM_NO_UI = '1';
+
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const MANAGER = path.resolve(SCRIPT_DIR, '..', 'manager.mjs');
 

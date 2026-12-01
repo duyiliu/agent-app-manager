@@ -107,6 +107,18 @@ function jrebelWarnLines(warnings) {
   return (warnings ?? []).map((w) => `警告：${w.message}`);
 }
 
+// 自动拉起 manager ui 的一行输出：拉起/复用/关闭/失败各有明确口径，不把警告冒充成功。
+function uiEnsureLine(ui, warning) {
+  if (!ui) return null;
+  if (ui.ensure === false) {
+    const why = ui.reason === 'dry-run' ? 'dry-run 不拉起' : `${ui.reason === 'disabled-by-flag' ? '--no-ui' : 'AAM_NO_UI'} 已关闭自动拉起`;
+    return `manager ui：${why}（地址 ${ui.url}）`;
+  }
+  if (warning) return `警告：${warning}`;
+  if (ui.started) return `manager ui：已后台拉起 ${ui.url}（pid=${ui.pid ?? '-'}，日志 ${ui.logPath ?? '-'}）`;
+  return `manager ui：复用已运行实例 ${ui.url}`;
+}
+
 function fmtBytes(n) {
   if (!Number.isFinite(n)) return '-';
   if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toFixed(1)}G`;
@@ -291,6 +303,7 @@ function renderHuman(command, data) {
         data.abandonedRunId ? `已显式放弃未结记录 run=${data.abandonedRunId}（${data.abandonedReason}），证据保留在 prevRuns` : null,
         `stdout=${data.logPaths.stdout}`,
         `stderr=${data.logPaths.stderr}`,
+        uiEnsureLine(data.ui, data.uiWarning),
         data.note ?? '',
         '观察：manager ui 可在浏览器查看全部受管应用与日志，并可对本机受管应用执行启动/停止/重启/移除（页面二次确认；Ctrl+C 退出）',
       ].filter(Boolean).join('\n');
@@ -315,6 +328,12 @@ function renderHuman(command, data) {
         '观察：非受管日志在项目 .tmp 下，可在 manager ui 的日志源中选择查看',
         data.note ?? '',
       ].filter(Boolean).join('\n');
+    case 'ui': {
+      const lines = [data.note ?? `manager ui：${data.url}`];
+      if (data.pid) lines.push(`pid=${data.pid}（detached，父进程退出后继续存活）`);
+      if (data.logPath) lines.push(`日志：${data.logPath}`);
+      return lines.join('\n');
+    }
     case 'stop':
       return `${(data.dependentsStopped ?? []).map((s) => `stop 依赖方 ${s.alias}: ${s.result}`).join('\n')}${data.dependentsStopped?.length ? '\n' : ''}stop ${data.alias}: ${data.result}${data.runId ? ` (run=${data.runId})` : ''}${data.treeKilled?.length ? `；后代已终止 ${data.treeKilled.length} 个` : ''}${data.note ? `；${data.note}` : ''}`;
     case 'remove':
@@ -347,6 +366,7 @@ function renderHuman(command, data) {
         data.start.readiness ? `readiness=${data.start.readiness.state} waited=${data.start.readiness.waitedMs}ms evidence=${JSON.stringify(data.start.readiness.evidence)}` : null,
         `stdout=${data.start.logPaths.stdout}`,
         data.start.portEvidence?.forced ? data.start.portEvidence.note : null,
+        uiEnsureLine(data.ui, data.uiWarning),
         data.note ?? '',
       ].filter(Boolean).join('\n');
     case 'logs': {
@@ -421,6 +441,7 @@ function renderLaunchPlan(data) {
   if (plan.envNames.length) lines.push(`env=${plan.envNames.join(', ')}（仅名称，值不回显）`);
   lines.push(`expectedPort=${plan.expectedPort ?? '-'}${plan.port.conflict ? `（冲突：${plan.port.occupants?.length ?? 0} 个占用者${plan.port.forced ? '，--force 已允许继续' : ''}）` : ''}`);
   if (plan.abandonRunId) lines.push(`将显式放弃未结记录 run=${plan.abandonRunId}（dry-run 不归档）`);
+  if (data.ui) lines.push(`manager ui：${data.ui.ensure ? `将自动拉起（${data.ui.url}）` : `不拉起（${data.ui.reason}；地址 ${data.ui.url}）`}`);
   lines.push(data.note ?? plan.note ?? '');
   return lines.filter(Boolean).join('\n');
 }
@@ -443,8 +464,9 @@ function usageText() {
     '  doctor [--json]                    只读自检（不修复）',
     '  health                             各应用进程状态/端口监听/就绪证据总览（只读；管理台同源接口）',
     '  detect --root <dir>                 只读扫描仓库并输出启动描述候选',
-    '  start <alias|appId> [--force] [--ack-unresolved <runId>] [--wait-ready [--ready-timeout <ms>]] [--dry-run]',
-    '       用已保存配置启动（任意目录可用；--dry-run 只解析并打印启动计划，不取锁/不写 registry/runtime/不 spawn）',
+    '  start <alias|appId> [--force] [--ack-unresolved <runId>] [--wait-ready [--ready-timeout <ms>]] [--dry-run] [--no-ui]',
+    '       用已保存配置启动（任意目录可用；--dry-run 只解析并打印启动计划，不取锁/不写 registry/runtime/不 spawn）；',
+    '       start/start-new/restart 启动前自动确保 manager ui 已运行（--no-ui 或 AAM_NO_UI=1 关闭）',
     '  start --tag <t> [--force]                  按 tags 批量启动：逐条执行，失败继续、不回滚',
     '  stop <alias|appId> [--tree] [--grace <ms>] [--with-dependents]   停止受管实例：默认有界强制终止；--with-dependents 先按反向依赖序停依赖方；',
     '  stop --tag <t> [--tree] [--grace <ms>]       按 tags 批量停止：逐条执行，失败继续、不回滚；',
@@ -452,7 +474,7 @@ function usageText() {
     '       Windows taskkill 无 /F），等待 <ms> 仍存活再走强制终止；restart 的 --tree/--grace',
     '       作用于停旧实例这一步',
     '  cleanup-wrapper <alias|appId>     清理命令模式失败后残留的 wrapper（仅 UNKNOWN 且身份完整）',
-    '  restart <alias|appId> [--force] [--tree] [--grace <ms>] [--wait-ready [--ready-timeout <ms>]] [--dry-run]   确认退出后重启',
+    '  restart <alias|appId> [--force] [--tree] [--grace <ms>] [--wait-ready [--ready-timeout <ms>]] [--dry-run] [--no-ui]   确认退出后重启',
     '       （仅受管实例；--tree/--grace 作用于停旧实例这一步；--dry-run 只打印停止+启动计划，不执行）',
     '  restart --tag <t> [--force] [--tree] [--grace <ms>]       按 tags 批量重启：--tree/--grace 逐条透传给停旧实例',
     '  logs <alias|appId> [--lines N] [--stream stdout|stderr|both] [--run <runId>] [--follow]',
@@ -463,11 +485,12 @@ function usageText() {
     '       多应用 current 批次交错合并（[alias] 前缀；无批次应用跳过并注明；JSON 行内附 src 定位符）',
     '  remove <alias|appId> [--ack-unresolved <runId>]   移除登记：须无存活受管实例；运行记录与日志证据保留',
     '  prune [--dry-run] [--apply]                       回收超保留期批次日志/死锁残留/孤儿临时文件（默认 dry-run）',
-    '  ui [--port N] [--open]              本地 Web 管理台（默认固定 127.0.0.1:8199，无令牌仅本机；--open 监听成功后用默认浏览器打开 URL，失败仅打印地址；Ctrl+C 退出）',
+    '  ui [--port N] [--open] [--detach]   本地 Web 管理台（默认固定 127.0.0.1:8199，无令牌仅本机；--open 监听成功后用默认浏览器打开 URL，失败仅打印地址；',
+    '       前台常驻 Ctrl+C 退出；--detach 后台拉起后立即返回地址，日志在 <home>/logs/ui.log；已在运行返回退出码 3',
     '  workbench <status|open|stop> <alias|appId>  查询、打开或停止项目的场景测试工作台',
     '',
     '内部入口（Skill 调用，不对用户暴露注册 CRUD）：',
-    '  start-new --desc <file> [--ack-unresolved <runId>] [--wait-ready [--ready-timeout <ms>]]   首次受管启动：意图→启动→身份采集→登记',
+    '  start-new --desc <file> [--ack-unresolved <runId>] [--wait-ready [--ready-timeout <ms>]] [--no-ui]   首次受管启动：意图→启动→身份采集→登记',
     '  record-unmanaged --desc <file> [--log-hints p1,p2] [--force]   记录非受管启动尝试（同 appId 已有受管登记时须 --force）',
     '  export --out <file> [--tag <t>]           导出登记清单（含校验和；envRefs 按引用、敏感 env 键不落明文）',
     '  import --from <file> [--dry-run] [--force] 校验清单后重建登记（只登记不启动；冲突默认跳过，--force 覆盖）',
@@ -582,7 +605,7 @@ async function main() {
         break;
       }
       case 'start': {
-        const opts = parseNamed(ctx.rest, { '--tag': 'multi', '--ack-unresolved': 'value', '--force': 'flag', '--dry-run': 'flag', '--wait-ready': 'flag', '--ready-timeout': 'value', '--kill-port-owner': 'value' });
+        const opts = parseNamed(ctx.rest, { '--tag': 'multi', '--ack-unresolved': 'value', '--force': 'flag', '--dry-run': 'flag', '--wait-ready': 'flag', '--ready-timeout': 'value', '--kill-port-owner': 'value', '--no-ui': 'flag' });
         if (opts.has('--tag')) {
           if (opts.has('--kill-port-owner')) throw usageError('批量启动不支持结束端口占用进程');
           if (opts.positional.length) throw usageError('--tag 与 <alias|appId> 不能同时使用');
@@ -607,7 +630,7 @@ async function main() {
       }
       case 'cleanup-wrapper': data = cmdCleanupWrapper(ctx, ctx.rest[0]); break;
       case 'restart': {
-        const opts = parseNamed(ctx.rest, { '--tag': 'multi', '--force': 'flag', '--tree': 'flag', '--grace': 'value', '--dry-run': 'flag', '--wait-ready': 'flag', '--ready-timeout': 'value' });
+        const opts = parseNamed(ctx.rest, { '--tag': 'multi', '--force': 'flag', '--tree': 'flag', '--grace': 'value', '--dry-run': 'flag', '--wait-ready': 'flag', '--ready-timeout': 'value', '--no-ui': 'flag' });
         if (opts.has('--tag')) {
           if (opts.positional.length) throw usageError('--tag 与 <alias|appId> 不能同时使用');
           data = await cmdRestartByTags(ctx, parseTagFilters(opts.getAll('--tag')), stripTagArgs(ctx.rest));
@@ -625,7 +648,12 @@ async function main() {
       case 'export': data = cmdExport(ctx); break;
       case 'import': data = cmdImport(ctx); break;
       case 'workbench': data = await cmdWorkbench(ctx, ctx.rest[0], ctx.rest[1]); break;
-      case 'ui': await cmdUi(ctx); return; // 前台常驻直到 Ctrl+C，不走 emitOk
+      case 'ui': {
+        const uiData = await cmdUi(ctx);
+        if (!uiData) return; // 前台常驻直到 Ctrl+C，不走 emitOk
+        data = uiData; // --detach：后台拉起后立即返回，走常规输出
+        break;
+      }
       default: throw usageError(`未知命令：${command}\n${usageText()}`);
     }
     emitOk(ctx, command, data);
