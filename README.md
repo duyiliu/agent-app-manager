@@ -255,3 +255,79 @@ npm run check     # build + test（= 一次全量）：提交前统一跑
 ## 开发边界
 
 Skill 负责理解目标项目；确定性脚本只负责需要可靠重复执行的操作。不要为了支持更多语言预先引入通用适配框架、Daemon、数据库或 MCP。跨项目能力的验收要求见 [design.md](docs/design.md)。
+
+## GitHub 开发工作流
+
+本项目采用 Issue-driven 开发模式，通过 GitHub CLI 完整自动化开发闭环。
+
+### 前提条件
+
+- GitHub CLI 已登录：`gh auth status` 显示已登录账号。
+- git 代理已配置（199 本机直连 github.com 会超时）：
+
+  ```bash
+  git config --global http.https://github.com.proxy http://127.0.0.1:7890
+  ```
+
+### 完整工作流
+
+1. 同步 main 并创建分支
+
+   git checkout main
+   git pull origin main --ff-only
+   git checkout -b issue/<号码>-<简述>
+
+2. 实现与本地验证
+
+   ```bash
+   npm run build
+   npm test
+   npm run check
+   ```
+
+3. 提交与推送
+
+   ```bash
+   git add <改动文件>
+   git commit -m "<类型>(<模块>): <改动摘要>"
+   git push -u origin issue/<号码>-<简述>
+   ```
+
+4. 创建 Pull Request
+
+   ```bash
+   gh pr create --title "<PR 标题>" --body "<正文>"
+   ```
+
+   PR 正文必须包含：
+
+   - `Closes #<号码>`（合并后自动关闭 Issue）
+   - 改动摘要
+   - 实际跑过的验证命令
+
+5. 等 CI 全绿后再合并
+
+   ```bash
+   gh pr checks <PR 号> --watch
+   ```
+
+   必须等所有检查全部通过后才能合并：
+
+   ```bash
+   gh pr merge <PR 号> --squash
+   ```
+
+6. 清理工作分支
+
+   ```bash
+   git checkout main
+   git pull origin main
+   git branch -d issue/<号码>-<简述>
+   ```
+
+### 工作流要点
+
+- 分支命名: issue/<号码>-<简述>
+- 提交前务必运行 npm run check 完整验证
+- 合并前必须 gh pr checks <PR 号> --watch 全绿
+- PR 标题或描述包含 Closes #<号码> 时，PR 合并后 Issue 自动关闭
