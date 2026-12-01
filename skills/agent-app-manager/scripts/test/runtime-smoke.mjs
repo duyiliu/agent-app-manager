@@ -17,7 +17,9 @@ import { persistableDiscovery } from '../lib/launch.mjs';
 // 受管启动会自动拉起 manager ui（默认 8199）；冒烟默认关闭，自动拉起由 ui-autostart-smoke 专项覆盖。
 if (process.env.AAM_NO_UI == null) process.env.AAM_NO_UI = '1';
 
-const processPattern = 'two\\.js|srv\\.js|multi\\.js|lsn\\.js|crash\\.js|stable\\.js|clean\\.js|cmd-crash\\.js|npm-cli\\.js run dev|setInterval|sleep 30';
+// sleep 30 必须带词边界：裸写会误匹配 sleep 300 / sleep 3000 等宿主机无关进程，
+// 残留断言随之虚假失败。\b 在 JS（Linux ps 侧）与 PowerShell -match（Windows 侧）语义一致。
+const processPattern = 'two\\.js|srv\\.js|multi\\.js|lsn\\.js|crash\\.js|stable\\.js|clean\\.js|cmd-crash\\.js|npm-cli\\.js run dev|setInterval|sleep 30\\b';
 const existingProcesses = new Map(findProcesses(processPattern).filter((pid) => pid !== process.pid).map((pid) => {
   try { const info = psProc('capture', { id: pid }); return [pid, info.result === 'ok' ? info.creationFileTime : null]; }
   catch { return [pid, null]; }
