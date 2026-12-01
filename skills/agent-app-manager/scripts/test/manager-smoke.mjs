@@ -564,6 +564,20 @@ try {
     assert(j.data.results.every((r) => r.ok && r.status === 'RUNNING' && r.run.runId), JSON.stringify(j.data.results));
   });
 
+  check('start --tag --dry-run → 用法拒绝（不逐条假成功）', () => {
+    const r = run(['start', '--tag', 'integration', '--dry-run']);
+    assert.equal(r.code, 1, `退出码期望 1，实际 ${r.code}\n${r.stdout}${r.stderr}`);
+    assert.equal(r.json?.error?.code, 'USAGE', r.stdout);
+    assert(r.json.error.message.includes('--dry-run'), `错误信息未指明 --dry-run：${r.stdout}`);
+  });
+
+  check('restart --tag --dry-run → 用法拒绝', () => {
+    const r = run(['restart', '--tag', 'integration', '--dry-run']);
+    assert.equal(r.code, 1, `退出码期望 1，实际 ${r.code}\n${r.stdout}${r.stderr}`);
+    assert.equal(r.json?.error?.code, 'USAGE', r.stdout);
+    assert(r.json.error.message.includes('--dry-run'), `错误信息未指明 --dry-run：${r.stdout}`);
+  });
+
   lifecycle('start --tag 部分失败：失败继续、不回滚已完成部分', () => {
     expectOk(run(['stop', 'tag-a']));
     const j = expectOk(run(['start', '--tag', 'integration']));

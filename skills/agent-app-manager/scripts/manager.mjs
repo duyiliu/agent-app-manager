@@ -610,6 +610,7 @@ async function main() {
           if (opts.has('--kill-port-owner')) throw usageError('批量启动不支持结束端口占用进程');
           if (opts.positional.length) throw usageError('--tag 与 <alias|appId> 不能同时使用');
           if (opts.has('--ack-unresolved')) throw usageError('start --tag 不支持 --ack-unresolved：请先逐个应用核验未结记录');
+          if (opts.has('--dry-run')) throw usageError('start --tag 不支持 --dry-run：请对单个应用先跑 start <alias> --dry-run 预览');
           data = await cmdStartByTags(ctx, parseTagFilters(opts.getAll('--tag')), stripTagArgs(ctx.rest));
         } else {
           if (!opts.positional.length) throw usageError('start 需要 <alias|appId> 或 --tag <t>');
@@ -633,6 +634,7 @@ async function main() {
         const opts = parseNamed(ctx.rest, { '--tag': 'multi', '--force': 'flag', '--tree': 'flag', '--grace': 'value', '--dry-run': 'flag', '--wait-ready': 'flag', '--ready-timeout': 'value', '--no-ui': 'flag' });
         if (opts.has('--tag')) {
           if (opts.positional.length) throw usageError('--tag 与 <alias|appId> 不能同时使用');
+          if (opts.has('--dry-run')) throw usageError('restart --tag 不支持 --dry-run：请对单个应用先跑 restart <alias> --dry-run 预览');
           data = await cmdRestartByTags(ctx, parseTagFilters(opts.getAll('--tag')), stripTagArgs(ctx.rest));
         } else {
           if (!opts.positional.length) throw usageError('restart 需要 <alias|appId> 或 --tag <t>');
