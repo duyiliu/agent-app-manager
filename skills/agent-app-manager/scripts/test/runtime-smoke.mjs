@@ -14,6 +14,9 @@ import { computeAppId } from '../lib/desc.mjs';
 import { psProc, listListeningPorts } from '../lib/probe.mjs';
 import { persistableDiscovery } from '../lib/launch.mjs';
 
+// 受管启动会自动拉起 manager ui（默认 8199）；冒烟默认关闭，自动拉起由 ui-autostart-smoke 专项覆盖。
+if (process.env.AAM_NO_UI == null) process.env.AAM_NO_UI = '1';
+
 const processPattern = 'two\\.js|srv\\.js|multi\\.js|lsn\\.js|crash\\.js|stable\\.js|clean\\.js|cmd-crash\\.js|npm-cli\\.js run dev|setInterval|sleep 30';
 const existingProcesses = new Map(findProcesses(processPattern).filter((pid) => pid !== process.pid).map((pid) => {
   try { const info = psProc('capture', { id: pid }); return [pid, info.result === 'ok' ? info.creationFileTime : null]; }

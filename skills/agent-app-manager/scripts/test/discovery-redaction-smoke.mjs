@@ -14,6 +14,9 @@ import { computeAppId } from '../lib/desc.mjs';
 import { discoveryFailureEvidence, launchManaged } from '../lib/launch.mjs';
 import { isWindows, hasProcessProbe, killTree, listDescendants } from './platform.mjs';
 
+// 受管启动会自动拉起 manager ui（默认 8199）；冒烟默认关闭，自动拉起由 ui-autostart-smoke 专项覆盖。
+if (process.env.AAM_NO_UI == null) process.env.AAM_NO_UI = '1';
+
 const MANAGER = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'manager.mjs');
 const SENTINEL = 'PR_REDACTION_SENTINEL_DB_PASSWORD_7b2e5c91';
 const ALLOWED_CANDIDATE_KEYS = new Set(['pid', 'image', 'comm', 'creationFileTime', 'cmdHash', 'cmdLength']);

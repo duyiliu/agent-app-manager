@@ -2,47 +2,17 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
-import http from 'node:http';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import { usageError, conflictError } from '../errors.mjs';
+import { EXIT, ManagerError } from '../constants.mjs';
 import { resolveLogFile, listRuns, listSources, resolveSource, listTree, readProjectFile } from '../log-sources.mjs';
 import { resolveRepoRoot } from '../repo.mjs';
+import { MANAGER_MJS, UI_DEFAULT_HOST, UI_DEFAULT_PORT, ensureUi, probeManagerUi, uiUrl } from '../ensure-ui.mjs';
 import { parseNamed } from './common.mjs';
 import { parseGraceMsValue } from './lifecycle.mjs';
 
-const MANAGER_MJS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'manager.mjs');
-
 // ---------- 本地只读 Web 管理台（ui，design.md §2.2 / AC08） ----------
-
-// 固定端口 8199 的占用探测：区分"已有 ui 实例"与"被其他程序占用"。
-// 优先 /api/meta（几十字节的版本化 JSON，#82-B4）；旧版实例无此端点时
-// 回退首页特征探测。连接失败一律按"非本实例"处理。
-function probeManagerUi(port) {
-  const get = (p) => new Promise((resolve) => {
-    const req = http.get({ host: '127.0.0.1', port, path: p, timeout: 800 }, (res) => {
-      let body = '';
-      res.setEncoding('utf8');
-      res.on('data', (d) => { body += d; });
-      res.on('end', () => resolve({ status: res.statusCode, body }));
-    });
-    req.on('timeout', () => { req.destroy(); resolve(null); });
-    req.on('error', () => resolve(null));
-  });
-  return (async () => {
-    const meta = await get('/api/meta');
-    if (meta && meta.status === 200) {
-      try {
-        const j = JSON.parse(meta.body);
-        return j?.ok === true && typeof j?.data?.version === 'string';
-      } catch { return false; }
-    }
-    if (meta == null) return false;
-    const page = await get('/');
-    return Boolean(page && page.status === 200 && page.body.includes('id="roBanner"'));
-  })();
-}
 
 // 生命周期操作经 manager.mjs --json 子进程执行：stdout 是同一数据契约的 JSON。
 // 子进程退出码即 ManagerError exitCode（1-6），重构错误后 errorStatus 映射不变；
@@ -171,18 +141,46 @@ async function listWithRepo(home) {
 }
 
 export async function cmdUi(ctx) {
-  const opts = parseNamed(ctx.rest, { '--port': 'value', '--open': 'flag', '--host': 'value', '--token': 'value', '--public-host': 'multi' });
+  const opts = parseNamed(ctx.rest, {
+    '--port': 'value', '--open': 'flag', '--host': 'value', '--token': 'value', '--public-host': 'multi', '--detach': 'flag',
+  });
   if (opts.positional.length) throw usageError(`无法识别的参数：${opts.positional[0]}`);
-  let port = 8199; // 固定端口契约；--port 0 使用随机端口
+  let port = UI_DEFAULT_PORT; // 固定端口契约；--port 0 使用随机端口
   if (opts.has('--port')) {
     port = Number.parseInt(opts.get('--port'), 10);
     if (!Number.isInteger(port) || port < 0 || port > 65535) throw usageError('--port 需要 0-65535 的整数（0 为随机端口）');
   }
   // --token/--host/--public-host 供隧道/局域网暴露场景使用：server.mjs 完成令牌鉴权与
   // Host/Origin 白名单，令牌等同完全控制权，泄露后重启换令牌。默认仍仅本机无令牌。
-  const host = opts.get('--host') ?? '127.0.0.1';
+  const host = opts.get('--host') ?? UI_DEFAULT_HOST;
   const token = opts.get('--token') ?? null;
   const publicHosts = opts.getAll('--public-host');
+  // --detach：spawn 一个真正脱离父进程的后台实例后立即返回，输出固定地址；
+  // 已在运行则按既有语义返回退出码 3（PORT_IN_USE，消息里给出地址）。
+  // 令牌/局域网暴露模式需要前台常驻自行管理生命周期，不做后台化。
+  if (opts.has('--detach')) {
+    if (opts.has('--host') || opts.has('--token') || opts.has('--public-host')) {
+      throw usageError('--detach 仅支持默认本机回环（--host/--token/--public-host 需前台模式运行）');
+    }
+    if (port === 0) throw usageError('--detach 需要固定端口：--port 0 为随机端口，无法给出固定地址');
+    const url = uiUrl(port);
+    const r = await ensureUi({ home: ctx.home, port, open: opts.has('--open') });
+    if (r.spawned === false && r.reason === 'already-running') {
+      throw conflictError('PORT_IN_USE', `端口 ${port} 已有 manager ui 实例在运行：${url}（--detach 未重复拉起，直接复用该地址）`);
+    }
+    if (!r.running) {
+      throw new ManagerError('UI_START_FAILED', `manager ui 后台拉起失败：${r.error ?? r.reason}`, EXIT.DEPENDENCY, {
+        url, pid: r.pid ?? null, logPath: r.logPath ?? null, ...(r.logTail ? { logTail: r.logTail } : {}),
+      });
+    }
+    return {
+      detached: true, url, port, pid: r.pid ?? null, logPath: r.logPath ?? null,
+      started: r.started, reused: !r.started,
+      note: r.started
+        ? `manager ui 已后台拉起：${url}（detached，父进程退出后继续存活）`
+        : `复用已在运行的 manager ui：${url}（本次未重复拉起）`,
+    };
+  }
   const { startUiServer } = await import('../../manager-ui/server.mjs');
   try {
     await startUiServer({
@@ -268,9 +266,10 @@ export async function cmdUi(ctx) {
     });
   } catch (e) {
     if (e.code !== 'EADDRINUSE') throw e;
-    const ours = await probeManagerUi(port);
+    const ours = await probeManagerUi(port, host);
     throw conflictError('PORT_IN_USE', ours
-      ? `端口 ${port} 已有 manager ui 实例在运行：直接访问 http://127.0.0.1:${port}/，或 --port <N> 换端口另起实例`
+      ? `端口 ${port} 已有 manager ui 实例在运行：直接访问 ${uiUrl(port, host)}/，或 --port <N> 换端口另起实例`
       : `端口 ${port} 被其他程序占用：用 --port <N> 换端口（--port 0 为随机端口）`);
   }
+  return null; // 前台常驻：不走 emitOk
 }

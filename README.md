@@ -58,10 +58,12 @@ Java 项目默认 `mode: java`；只有项目已有 JRebel 配置（启动脚本
 node "<skill-dir>/scripts/manager.mjs" list
 node "<skill-dir>/scripts/manager.mjs" status my-app --ready
 node "<skill-dir>/scripts/manager.mjs" logs my-app --lines 100
-node "<skill-dir>/scripts/manager.mjs" ui
+node "<skill-dir>/scripts/manager.mjs" ui --detach
 ```
 
 `ui` 默认监听 `http://127.0.0.1:8199`，浏览器打开即可查看全局应用、日志和项目文件。命令在任何目录都能用，不需要 `cd` 到业务仓库。
+
+`start` / `start-new` / `restart` 在真正拉起应用之前会自动确保 ui 已运行（已在运行则复用同一实例），所以通常不需要手工执行上面的命令；`ui --detach` 是手工/后台拉起的入口：它 spawn 一个脱离父进程的后台实例后立即返回地址，父进程退出后 ui 继续存活，已在运行则打印地址并返回退出码 3。关闭自动拉起用 `--no-ui` 或环境变量 `AAM_NO_UI=1`；`--dry-run` 一律不拉起。detached 实例的输出追加在数据目录的 `logs/ui.log`（默认 `~/.agent-app-manager/logs/ui.log`），自动拉起失败只警告、不阻断应用启动。
 
 在应用详情中，若项目包含 scenario-test 接入目录（默认 `scenario-test`，缺失时自动发现项目内自定义目录）且包含配置、`index.html` 和项目内 CLI，可点击「打开场景测试」启动并打开独立工作台；再次点击会复用，停止工作台不影响业务应用。工作台使用独立的本地端口，新标签被拦截时可点击显示的地址。打开工作台不会自动执行场景。
 
@@ -135,7 +137,7 @@ node "<skill-dir>/scripts/manager.mjs" ui
 | `export --out <file> [--tag <t>]` | 导出登记清单（含校验和；`envRefs` 只记引用，敏感 env 键不落明文） |
 | `import --from <file> [--dry-run] [--force]` | 校验清单后重建登记（只登记不启动；冲突默认跳过，`--force` 覆盖） |
 | `prune [--dry-run] [--apply]` | 回收超期日志、死锁残留、孤儿临时文件；默认 dry-run |
-| `ui [--port N] [--open]` | 本机 Web 管理台，默认 `127.0.0.1:8199` |
+| `ui [--port N] [--open] [--detach]` | 本机 Web 管理台，默认 `127.0.0.1:8199`；`--detach` 后台拉起后立即返回地址 |
 
 通用参数：`--home <绝对路径>` 使用隔离数据目录，`--json` 输出稳定 JSON。
 
@@ -155,7 +157,7 @@ node "<skill-dir>/scripts/manager.mjs" ui
 
 ## 本地 Web 管理台
 
-`manager ui` 按需启动，前台常驻，Ctrl+C 即退出；不注册开机自启、不拉起守护进程。默认固定 `127.0.0.1:8199`（`--port 0` 为随机端口），仅本机可访问、无令牌。界面只展示已登记应用（含非受管记录）；IDEA / 手工启动且未登记的进程不会出现。
+`manager ui` 按需启动：默认前台常驻、Ctrl+C 即退出；`--detach` 则后台拉起后立即返回地址，父进程退出后继续存活。受管 `start` / `start-new` / `restart` 会在启动应用前自动确保它已运行（幂等，失败只警告不阻断，可用 `--no-ui` 或 `AAM_NO_UI=1` 关闭）；不注册开机自启、不拉起守护进程。默认固定 `127.0.0.1:8199`（`--port 0` 为随机端口；`AAM_UI_PORT` 可覆盖自动拉起的端口），仅本机可访问、无令牌。detached 实例的日志在数据目录 `logs/ui.log`。界面只展示已登记应用（含非受管记录）；IDEA / 手工启动且未登记的进程不会出现。
 
 以下截图使用隔离演示数据，展示开发中的管理台界面；左侧包含 Node.js、Python 和 Java 应用。
 
@@ -169,7 +171,7 @@ node "<skill-dir>/scripts/manager.mjs" ui
 
 ### 使用细节
 
-1. **连接与刷新**：打开地址后，顶栏显示数据目录与最近连接时间；列表 / 状态约 4 秒、日志尾部约 1 秒自动刷新，页面隐藏时列表/状态/日志/日志源降频至 30 秒、健康与场景入口降频至 60 秒，也可点列表右上角手动刷新。Ctrl+C 退出 `ui` 后地址即不可用，仅关闭浏览器页面不会停止该进程。
+1. **连接与刷新**：打开地址后，顶栏显示数据目录与最近连接时间；列表 / 状态约 4 秒、日志尾部约 1 秒自动刷新，页面隐藏时列表/状态/日志/日志源降频至 30 秒、健康与场景入口降频至 60 秒，也可点列表右上角手动刷新。Ctrl+C 退出前台 `ui` 后地址即不可用（`--detach` 拉起的实例需结束对应进程），仅关闭浏览器页面不会停止该进程。
 2. **选择与筛选应用**：点击卡片切换应用。卡片展示进程状态、受管 / 非受管、就绪状态、模式、标签、pid、端口和内存快照；搜索框支持别名、显示名、ID、模式、端口、路径与标签。`STARTING` / `UNKNOWN` 等未结记录会在卡片和详情中标出，不能直接重复启动。
 3. **详情与资源曲线**：点右上角「详情」展开。健康区给出端口监听、业务就绪证据（`readyLogPattern` / `readyUrl`）与诊断信息；`prevRuns` 与未结记录证据也在这里核对。详情展开后每 5 秒采样一次 CPU / RSS，绘制最近 5 分钟的曲线，收起详情即停止采样。
 

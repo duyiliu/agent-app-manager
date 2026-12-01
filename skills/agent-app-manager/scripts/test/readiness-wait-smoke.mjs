@@ -12,6 +12,9 @@ import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { hasProcessProbe, killTree, isWindows } from './platform.mjs';
 
+// 受管启动会自动拉起 manager ui（默认 8199）；冒烟默认关闭，自动拉起由 ui-autostart-smoke 专项覆盖。
+if (process.env.AAM_NO_UI == null) process.env.AAM_NO_UI = '1';
+
 const MANAGER = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'manager.mjs');
 const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'pr-ready-wait-')));
 const home = path.join(base, 'home');

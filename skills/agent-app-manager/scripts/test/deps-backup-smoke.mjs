@@ -10,6 +10,9 @@ import { sleep, runManagerWithLockRetry } from './lib.mjs';
 import { computeAppId } from '../lib/desc.mjs';
 import { checksumOf } from '../lib/commands/backup.mjs';
 
+// 受管启动会自动拉起 manager ui（默认 8199）；冒烟默认关闭，自动拉起由 ui-autostart-smoke 专项覆盖。
+if (process.env.AAM_NO_UI == null) process.env.AAM_NO_UI = '1';
+
 const base = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-deps-backup-'));
 const home = path.join(base, 'home');
 const home2 = path.join(base, 'home2');

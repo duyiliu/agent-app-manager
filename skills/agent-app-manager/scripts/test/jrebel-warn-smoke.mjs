@@ -11,6 +11,9 @@ import assert from 'node:assert/strict';
 import { hasProcessProbe, killTree, isWindows } from './platform.mjs';
 import { runManager } from './lib.mjs';
 
+// 受管启动会自动拉起 manager ui（默认 8199）；冒烟默认关闭，自动拉起由 ui-autostart-smoke 专项覆盖。
+if (process.env.AAM_NO_UI == null) process.env.AAM_NO_UI = '1';
+
 const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'pr-jrebel-warn-')));
 const home = path.join(base, 'home');
 const proj = path.join(base, 'proj');
