@@ -76,7 +76,7 @@ Standalone JRebel 不依赖 IDE 插件；安装路径、`REBEL_HOME`/`REBEL_BASE
 
 1. 用户明确指定应用别名/ID/路径时先核对该目标；启动当前项目时按当前 worktree 的真实根目录与应用入口匹配登记，同仓其他 worktree 的实例不是当前目标。当前目标已有正常受管实例时优先复用，明确的重启请求按原授权执行；只有用户已授权本轮编译时才先构建，再验证热加载或重启结果。
 2. 若端口被占用，诊断占用者并核对身份；不凭端口认领或停止进程，不用 `--force` 绕过冲突。当前 worktree 启动不授权停止其他 worktree 或外部服务。
-3. 多 worktree、用户要求隔离运行或端口冲突时，先读 [worktree 与端口流程](references/worktrees.md)：用户指定/项目要求固定的端口冲突即报告；其余仅在已确认覆盖入口和关联地址可同步时选择空闲端口，写入实际启动参数或环境变量，并对齐 `expectedPort`、就绪与调用地址。复用同一管理数据目录，不修改受版本控制的配置；普通非隔离启动保留原端口约定。
+3. 多 worktree、用户要求隔离运行或端口冲突时，先读 [worktree 与端口流程](references/worktrees.md)：**端口冲突一律报告占用与阻塞并失败退出，不自动寻找候选端口、不顺延、不重试换端口**——一个端口同一时刻只可能有一个监听者，用哪个端口由用户决定。端口由用户明确指定或沿用登记值，写入实际启动参数或环境变量，并对齐 `expectedPort`、就绪与调用地址。复用同一管理数据目录，不修改受版本控制的配置。
 4. 启动日志放在目标仓库 `.tmp/` 下，确保目录存在；通用启动日志命名必须与 `manager ui` 的 `.tmp` 兼容扫描规则匹配：
    - `jrebel-local-<yyyyMMdd-HHmmss>.stdout.log` / `.stderr.log`（Java/JRebel 沿用名）
    - `runner-local-<yyyyMMdd-HHmmss>.stdout.log` / `.stderr.log`（非 Java 项目脚本日志的通用名，同规则被扫描）
