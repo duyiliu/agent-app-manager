@@ -265,7 +265,9 @@ Skill 负责理解目标项目；确定性脚本只负责需要可靠重复执�
 - GitHub CLI 已登录：`gh auth status` 显示已登录账号。
 - git 代理已配置（199 本机直连 github.com 会超时）：
 
+  ```bash
   git config --global http.https://github.com.proxy http://127.0.0.1:7890
+  ```
 
 ### 完整工作流
 
@@ -277,19 +279,25 @@ Skill 负责理解目标项目；确定性脚本只负责需要可靠重复执�
 
 2. 实现与本地验证
 
+   ```bash
    npm run build
    npm test
    npm run check
+   ```
 
 3. 提交与推送
 
+   ```bash
    git add <改动文件>
    git commit -m "<类型>(<模块>): <改动摘要>"
    git push -u origin issue/<号码>-<简述>
+   ```
 
 4. 创建 Pull Request
 
+   ```bash
    gh pr create --title "<PR 标题>" --body "<正文>"
+   ```
 
    PR 正文必须包含：
 
@@ -299,17 +307,23 @@ Skill 负责理解目标项目；确定性脚本只负责需要可靠重复执�
 
 5. 等 CI 全绿后再合并
 
+   ```bash
    gh pr checks <PR 号> --watch
+   ```
 
    必须等所有检查全部通过后才能合并：
 
-   gh pr merge --squash
+   ```bash
+   gh pr merge <PR 号> --squash
+   ```
 
 6. 清理工作分支
 
+   ```bash
    git checkout main
    git pull origin main
    git branch -d issue/<号码>-<简述>
+   ```
 
 ### 工作流要点
 
