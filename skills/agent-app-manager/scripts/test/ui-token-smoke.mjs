@@ -9,7 +9,8 @@ import http from 'node:http';
 import net from 'node:net';
 import { spawn } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { MANAGER } from './lib.mjs';
+import { MANAGER, runManagerWithLockRetry } from './lib.mjs';
+import { probeManagerUi } from '../lib/ensure-ui.mjs';
 
 const TOKEN = 'smoke-secret-token-2026';
 const base = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-ui-token-'));
@@ -141,6 +142,16 @@ try {
     const r = await get('/api/apps', { host: 'evil.example', headers: { Authorization: `Bearer ${TOKEN}` } });
     assert.equal(r.status, 403);
     assert.equal(r.json.error.code, 'FORBIDDEN');
+  });
+
+  await check('probeManagerUi：token 模式实例被认定为本实例（不再误判后二次拉起）', async () => {
+    // 令牌模式下 /api/meta 与 / 都回 401：探测必须凭 WWW-Authenticate: Bearer 认出
+    // 是本实例在运行。误判会导致 ensure-ui 再 spawn 一个无 token 实例（EADDRINUSE 退出）
+    // 并在等待窗口内空转。
+    assert.equal(await probeManagerUi(port), true, 'token 模式实例未被认定为本实例');
+    const detach = runManagerWithLockRetry(home, ['ui', '--detach', '--port', String(port)], { timeout: 60000, unsetEnv: ['AAM_NO_UI', 'AAM_UI_PORT'] });
+    assert.equal(detach.code, 3, `ui --detach 应报 PORT_IN_USE 复用而非二次拉起：${detach.text}`);
+    assert.equal(detach.json?.error?.code, 'PORT_IN_USE');
   });
 } finally {
   child.kill();
