@@ -11,7 +11,7 @@ import os from 'node:os';
 import net from 'node:net';
 import http from 'node:http';
 import assert from 'node:assert/strict';
-import { hasProcessProbe, killTree, isWindows } from './platform.mjs';
+import { hasProcessProbe, isWindows } from './platform.mjs';
 import { runManager, runManagerAsync, waitLocksIdle } from './lib.mjs';
 
 const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'pr-ui-autostart-')));
@@ -54,11 +54,10 @@ const getJson = (port, p = '/api/meta') => new Promise((resolve) => {
   req.on('timeout', () => { req.destroy(); resolve(null); });
   req.on('error', () => resolve(null));
 });
-// 清理：先按临时目录归属做进程树清理（killTree 在 Windows 上要求归属证据），
-// 失败再直接 TerminateProcess —— 两者都只作用于本用例记录过的 pid。
+// 清理：只终止本用例记录过的 pid（直连 node 进程，无 wrapper 子进程需要连带清理）。
+// 不用 killTree：Linux 下它按进程组 -pid 发信号，pid 与无关进程组重合时有误杀风险。
 const killPid = (pid) => {
   if (!Number.isInteger(pid) || pid <= 0) return false;
-  try { killTree(pid, base); } catch { /* 归属核验失败走直接终止 */ }
   try { process.kill(pid, 'SIGKILL'); return true; } catch { return false; }
 };
 const alive = (pid) => {
