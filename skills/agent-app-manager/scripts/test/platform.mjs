@@ -82,23 +82,60 @@ export function listDescendants(pid) {
 }
 
 // 按命令行/参数匹配进程（用于断言“本轮启动的进程都已退出”）。
-export function findProcesses(pattern) {
-  const re = new RegExp(pattern);
-  if (isWindows) {
-    // 排除查询进程自身：它的命令行里带有 pattern 文本，否则会把自己算成匹配项。
-    const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command',
-      `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match '${pattern}' -and $_.CommandLine -notmatch 'Get-CimInstance' } | ForEach-Object { $_.ProcessId }`],
-      { encoding: 'utf8', timeout: 20000 });
-    if (r.status !== 0 || !r.stdout) return [];
-    return r.stdout.trim().split(/\r?\n/).map((s) => Number(s.trim())).filter(Number.isInteger);
-  }
-  const r = spawnSync('ps', ['-eo', 'pid=,args='], { encoding: 'utf8', timeout: 20000 });
+// ownerToken：只保留命令行（自身或任一祖先）含该 token 的进程。冒烟测试必须传本次
+// 临时目录的随机名——宿主机上同时跑着别的 cezar 任务（甚至同一测试的另一个 worktree）
+// 时，仅按 two.js / setInterval 这类通用词匹配会把别人的进程算成本轮残留（#246 同源）。
+export function findProcesses(pattern, { ownerToken } = {}) {
+  const re = new RegExp(pattern, isWindows ? 'i' : '');
+  const rows = isWindows ? listWindowsProcessRows() : listPosixProcessRows();
+  if (!rows.length) return [];
+  const byPid = new Map(rows.map((row) => [row.pid, row]));
+  const token = ownerToken ? String(ownerToken).toLowerCase() : null;
+  const ownedByToken = (pid) => {
+    if (!token) return true;
+    const seen = new Set();
+    let cur = pid;
+    for (let depth = 0; depth < 64 && Number.isInteger(cur) && cur > 0 && !seen.has(cur); depth++) {
+      seen.add(cur);
+      const row = byPid.get(cur);
+      if (!row) return false;
+      if (String(row.cmd ?? '').toLowerCase().includes(token)) return true;
+      cur = row.ppid;
+    }
+    return false;
+  };
+  return rows
+    .filter((row) => {
+      if (row.pid === process.pid) return false;
+      if (String(row.cmd ?? '').includes('Get-CimInstance')) return false;
+      return re.test(row.cmd ?? '');
+    })
+    .filter((row) => ownedByToken(row.pid))
+    .map((row) => row.pid);
+}
+
+// pid → { pid, ppid, cmd } 全表快照；用同一份快照做匹配与祖先归属判定，避免
+// “先查祖先再查进程”两次快照之间的 PID 复用竞态。
+function listWindowsProcessRows() {
+  const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command',
+    'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Compress'],
+    { encoding: 'utf8', timeout: 30000, windowsHide: true });
+  if (r.status !== 0 || !r.stdout || !r.stdout.trim()) return [];
+  let parsed;
+  try { parsed = JSON.parse(r.stdout); } catch { return []; }
+  return (Array.isArray(parsed) ? parsed : [parsed]).map((p) => ({
+    pid: Number(p.ProcessId), ppid: Number(p.ParentProcessId), cmd: p.CommandLine ?? '',
+  })).filter((p) => Number.isInteger(p.pid) && p.pid > 0);
+}
+
+function listPosixProcessRows() {
+  const r = spawnSync('ps', ['-eo', 'pid=,ppid=,args='], { encoding: 'utf8', timeout: 20000 });
   if (r.status !== 0 || !r.stdout) return [];
-  return r.stdout.trim().split('\n')
-    .map((line) => line.trim().split(/\s+/))
-    .filter((parts) => parts.length > 1 && re.test(parts.slice(1).join(' ')))
-    .map((parts) => Number(parts[0]))
-    .filter(Number.isInteger);
+  return r.stdout.trim().split('\n').map((line) => {
+    const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
+    if (!m) return null;
+    return { pid: Number(m[1]), ppid: Number(m[2]), cmd: m[3] };
+  }).filter(Boolean);
 }
 
 // 测试兜底清理：Windows 结束整棵树，Linux 先尝试进程组再退化为单进程。
