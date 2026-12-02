@@ -4,6 +4,10 @@ version: 2
 nodes:
   - id: start
     type: start
+  - id: issue-dedupe
+    type: check
+    name: 同一 issue 去重
+    command: "node scripts/unattended-issue-dedupe.mjs"
   - id: implement
     type: agent
     name: Implement
@@ -92,7 +96,7 @@ nodes:
     body: "{{nodes.merge-gate-report.summary}}"
   - id: blocked
     type: gate.human
-    message: "实现阶段报告受阻，需要人工判断。批准或拒绝都只结束本次任务，不会合并或部署。"
+    message: "任务受阻（同一 issue 已有 open PR / 在途 run，或实现阶段报告受阻），需要人工判断。批准或拒绝都只结束本次任务，不会合并或部署。"
   - id: end
     type: end
   - id: end-failed
@@ -109,7 +113,11 @@ nodes:
     max: 2
 edges:
   - from: start
+    to: issue-dedupe
+  - from: issue-dedupe.pass
     to: implement
+  - from: issue-dedupe.fail
+    to: blocked
   - from: implement.finish
     to: test
   - from: implement.blocked
