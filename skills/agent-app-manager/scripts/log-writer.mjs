@@ -363,8 +363,8 @@ function writeChunk(stream, input) {
       try {
         fd = fs.openSync(filePath, 'w');
         size = 0;
-        // 新文件为空文件：单块超上限时仅保留尾部 limit 字节，丢弃内容
-        // 仍在 .1 轮转文件中有界留证，当前文件不丢尾部证据。
+        // 新文件为空文件：单块超上限时仅保留尾部 limit 字节，头部按硬上限
+        // 直接丢弃、没有落盘副本；`.1` 里是轮转前的旧文件，与本 chunk 无关。
         if (overSized) chunk = chunk.subarray(chunk.length - limit);
         markRotated(stream);
       } catch {
