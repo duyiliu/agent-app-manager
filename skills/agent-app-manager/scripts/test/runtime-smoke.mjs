@@ -17,21 +17,13 @@ import { persistableDiscovery } from '../lib/launch.mjs';
 // 受管启动会自动拉起 manager ui（默认 8199）；冒烟默认关闭，自动拉起由 ui-autostart-smoke 专项覆盖。
 if (process.env.AAM_NO_UI == null) process.env.AAM_NO_UI = '1';
 
+const base = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-runtime-smoke-'));
 // sleep 30 必须带词边界：裸写会误匹配 sleep 300 / sleep 3000 等宿主机无关进程，
 // 残留断言随之虚假失败。\b 在 JS（Linux ps 侧）与 PowerShell -match（Windows 侧）语义一致。
 const processPattern = 'two\\.js|srv\\.js|multi\\.js|lsn\\.js|crash\\.js|stable\\.js|clean\\.js|cmd-crash\\.js|npm-cli\\.js run dev|setInterval|sleep 30\\b';
-const existingProcesses = new Map(findProcesses(processPattern).filter((pid) => pid !== process.pid).map((pid) => {
-  try { const info = psProc('capture', { id: pid }); return [pid, info.result === 'ok' ? info.creationFileTime : null]; }
-  catch { return [pid, null]; }
-}));
-function isExistingProcess(pid) {
-  if (!existingProcesses.has(pid)) return false;
-  const creation = existingProcesses.get(pid);
-  if (creation == null) return false;
-  try { const info = psProc('capture', { id: pid }); return info.result === 'ok' && info.creationFileTime === creation; }
-  catch { return false; }
-}
-const base = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-runtime-smoke-'));
+// 归属令牌只认本次临时目录的随机名：临时目录本身包含在每条命令行的 root/cwd 里，
+// 因此同机并行的其他 cezar 任务（含同一测试的另一个 worktree）不会被误判为残留。
+const ownerToken = path.basename(base);
 const home = path.join(base, 'home');
 const projNode = path.join(base, 'node-app');
 const projPy = path.join(base, 'py-app');
@@ -888,16 +880,24 @@ try {
     failed++;
     console.log(`  FAIL 临时目录未能清理：${base}（进程可能仍占用句柄）`);
   }
-  // 回归断言：本轮启动的临时进程都已退出（kill 后进程退出需要一点时间，轮询等待）
+  // 回归断言：本轮启动的临时进程都已退出（kill 后进程退出需要一点时间，轮询等待）。
+  // 只认本次临时目录的进程：宿主机上并行的其他任务与历史进程不参与判定。
   let leftover = [];
   for (let i = 0; i < 20; i++) {
-    leftover = findProcesses(processPattern).filter((pid) => pid !== process.pid && !isExistingProcess(pid));
+    leftover = findProcesses(processPattern, { ownerToken });
     if (!leftover.length) break;
     await wait(250);
   }
   if (leftover.length) {
     failed++;
-    console.log(`  FAIL 残留进程未退出：${leftover.join(', ')}`);
+    for (const pid of leftover) {
+      const cmd = isWindows
+        ? spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command',
+          `(Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}' -Property CommandLine).CommandLine`],
+        { encoding: 'utf8', windowsHide: true, timeout: 20000 }).stdout?.trim() ?? ''
+        : spawnSync('ps', ['-o', 'args=', '-p', String(pid)], { encoding: 'utf8', timeout: 20000 }).stdout?.trim() ?? '';
+      console.log(`  FAIL 残留进程未退出：${pid} ${cmd}`.trimEnd());
+    }
   }
 }
 if (failed) { console.error(`\n${failed} 项失败`); process.exit(1); }

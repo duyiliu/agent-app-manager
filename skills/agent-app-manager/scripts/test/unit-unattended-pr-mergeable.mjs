@@ -3,7 +3,7 @@
 // 用法：node scripts/test/unit-unattended-pr-mergeable.mjs
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, copyFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, copyFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -48,8 +48,8 @@ check('UNKNOWN / 缺字段不误判通过（有界轮询后仍未知则失败）
 // 入口守卫回归：路径含 # 时脚本仍须执行 main()（issue #255 / AAM-Q13）。
 // 用含 # 的临时目录 spawn 脚本，验证进程不以「静默退出 0」方式跳过 main。
 check('路径含 # 时入口守卫不静默跳过', () => {
-  const tmpDir = path.join(os.tmpdir(), 'aam-guard-#test');
-  mkdirSync(tmpDir, { recursive: true });
+  // 唯一目录名：同一测试在多个 worktree 并行执行时不能共用固定路径。
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'aam-guard-#test-'));
   try {
     const src = path.join(ROOT, 'scripts', 'unattended-pr-mergeable.mjs');
     const dst = path.join(tmpDir, 'unattended-pr-mergeable.mjs');
@@ -57,7 +57,7 @@ check('路径含 # 时入口守卫不静默跳过', () => {
     // 当前目录无 git 仓库时 gh 报错，main() 应以非零退出。
     // 若守卫 fail-open 则进程以 0 静默退出——二者可区分。
     try {
-      execFileSync('node', [dst], {
+      execFileSync(process.execPath, [dst], {
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe'],
         cwd: tmpDir,
