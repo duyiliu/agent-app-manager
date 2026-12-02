@@ -22,6 +22,19 @@ const home = path.join(base, 'home');
 fs.mkdirSync(path.join(base, 'proj'), { recursive: true });
 const proj = fs.realpathSync(path.join(base, 'proj'));
 
+// expectedPort 不能硬编码：宿主机任何占用该端口的进程都会让端口冲突预检失败、多例 FAIL。
+// 与仓库其他冒烟同口径——先让 OS 分配一个空闲端口再写进 desc（借子进程绑定释放，
+// 探测与使用之间仍有竞态窗口，但远小于固定端口的必然撞车面）。
+const pickFreePort = () => {
+  const probe = spawnSync(process.execPath, ['-e',
+    'require("node:net").createServer().listen(0,"127.0.0.1",function(){console.log(this.address().port)})'],
+    { encoding: 'utf8', timeout: 15000 });
+  const port = Number(probe.stdout?.trim());
+  if (!Number.isInteger(port) || port <= 0) throw new Error(`空闲端口探测失败：${probe.stderr || probe.stdout}`);
+  return port;
+};
+const smokePort = pickFreePort();
+
 const waitLogPid = (file, re) => {
   let pid = null;
   for (let i = 0; i < 50 && pid == null; i++) {
@@ -226,7 +239,7 @@ try {
   fs.writeFileSync(descFile, JSON.stringify({
     alias: 'smoke', root: proj, entry: 'default', mode: 'java',
     exe: process.execPath, args: ['-e', 'setInterval(() => {}, 500)'],
-    envRefs: ['SMOKE_SECRET', 'SMOKE_MISSING_113'], expectedPort: 18080,
+    envRefs: ['SMOKE_SECRET', 'SMOKE_MISSING_113'], expectedPort: smokePort,
   }, null, 2));
   // start-new 的 ENV_MISSING 预检要求 envRefs 全部命中：两个变量都由宿主环境提供，
   // dry-run 用例再临时撤掉 SMOKE_MISSING_113 验证 present=false。
@@ -254,7 +267,7 @@ try {
     assert(row, 'list 缺少 smoke 行');
     assert.equal(row.status, 'RUNNING');
     assert.equal(row.pid, currentPid);
-    assert.equal(row.expectedPort, 18080);
+    assert.equal(row.expectedPort, smokePort);
     appId = row.appId;
   });
 
@@ -382,7 +395,7 @@ try {
       { name: 'SMOKE_MISSING_113', present: false },
     ]);
     assert.deepEqual(j.data.envNames, []);
-    assert.equal(j.data.expectedPort, 18080);
+    assert.equal(j.data.expectedPort, smokePort);
     assert.equal(j.data.port.checked, true);
     assert.equal(j.data.port.conflict, false);
     assert(!r.stdout.includes(secretValue) && !r.stderr.includes(secretValue), 'dry-run 不得回显 envRefs 值');
@@ -864,7 +877,7 @@ try {
     const r = run(['list'], { json: false });
     assert.equal(r.code, 0);
     assert(r.stdout.split('\n')[0].includes('port'), r.stdout.split('\n')[0]);
-    assert(r.stdout.includes('18080'), r.stdout);
+    assert(r.stdout.includes(String(smokePort)), r.stdout);
   });
 
   // ---------- 退出码/信号证据展示（#102；纯读，不依赖进程探针） ----------
@@ -882,7 +895,7 @@ try {
       reg.apps[appId] = {
         appId, alias: 'smoke', displayName: 'smoke', root: proj, entry: 'default',
         cwd: proj, mode: 'java', exe: process.execPath, args: [], envRefs: [], env: {},
-        expectedPort: 18080, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+        expectedPort: smokePort, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
       };
       fs.writeFileSync(regFile, JSON.stringify(reg, null, 2));
       fs.writeFileSync(path.join(runtimeDir, `${appId}.json`), JSON.stringify({
