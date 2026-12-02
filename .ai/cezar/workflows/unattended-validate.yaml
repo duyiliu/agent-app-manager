@@ -27,8 +27,13 @@ nodes:
   - id: commit
     type: git.commit
     message: "cezar: implement task"
+  - id: pr-title
+    type: check
+    name: Resolve PR title
+    command: "node scripts/unattended-pr-title.mjs"
   - id: pr
     type: github.draft-pr
+    title: "{{nodes.pr-title.output}}"
   - id: push
     type: git.push
   - id: wait-ci
@@ -123,10 +128,14 @@ edges:
   - from: test-loop.exhausted
     to: blocked
   - from: commit.done
-    to: pr
+    to: pr-title
   - from: commit.nothing
-    to: pr
+    to: pr-title
   - from: commit.failed
+    to: blocked
+  - from: pr-title.pass
+    to: pr
+  - from: pr-title.fail
     to: blocked
   - from: pr.created
     to: push

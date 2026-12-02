@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { planPrune, applyPrune } from '../lib/prune.mjs';
 import { writeRuntime } from '../lib/runtime.mjs';
 import { SCHEMA_VERSION } from '../lib/constants.mjs';
+import { trySymlink } from './platform.mjs';
 
 const base = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-unit-prune-'));
 const home = path.join(base, 'home');
@@ -106,21 +107,23 @@ try {
     fs.writeFileSync(outside, 'victim');
     // home 内的符号链接（指向 base 下受害者文件）：词法上在 home 内，逐段 lstat 必须拦截
     const linkInHome = path.join(home, 'locks', '.tmp-999-aaaa1111');
-    fs.symlinkSync(outside, linkInHome);
+    // Windows 未开开发者模式时无创建符号链接特权（EPERM）：该断言按能力跳过。
+    const linkCreated = trySymlink(outside, linkInHome);
     const plan = {
       home, logs: [], staleLocks: [], tmpOrphans: [], skipped: [],
     };
-    plan.tmpOrphans.push({ file: outside, size: 1 }, { file: linkInHome, size: 1 });
+    plan.tmpOrphans.push({ file: outside, size: 1 });
+    if (linkCreated) plan.tmpOrphans.push({ file: linkInHome, size: 1 });
     // 末段是目录、或中间目录已不存在：isSafeRegularFile 必须判不安全，走 skipped 而非 unlink
     const dirEntry = path.join(home, 'locks');
     const missingDirFile = path.join(home, 'no-such-dir', 'x.tmp');
     plan.tmpOrphans.push({ file: dirEntry, size: 1 }, { file: missingDirFile, size: 1 });
     applyPrune(plan);
     assert.ok(fs.existsSync(outside));
-    assert.ok(fs.existsSync(linkInHome)); // 链接本身也保留（unlink 的是普通文件，不是 symlink 目标）
+    if (linkCreated) assert.ok(fs.existsSync(linkInHome)); // 链接本身也保留（unlink 的是普通文件，不是 symlink 目标）
     assert.ok(fs.existsSync(dirEntry));
     assert.equal(plan.tmpOrphans.length, 0);
-    assert.equal(plan.skipped.length, 4);
+    assert.equal(plan.skipped.length, linkCreated ? 4 : 3);
     // lstat 抛错分支返回 false：skipped 原因必须是"路径已变化"，而非 ENOENT 兜底话术
     assert.ok(plan.skipped.some((s) => s.target === missingDirFile && s.reason.includes('路径已变化')));
   });

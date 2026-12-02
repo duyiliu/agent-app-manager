@@ -13,6 +13,7 @@ import { decodeText, pickDecoder } from '../lib/decode.mjs';
 import {
   usageError, notFoundError, conflictError, dependencyError, dataError, readinessTimeoutError,
 } from '../lib/errors.mjs';
+import { trySymlink } from './platform.mjs';
 import { uiBlocked, uiInside, uiResolveFile, uiFail, TMP_NAME_RE } from '../lib/ui-data.mjs';
 import { SCHEMA_VERSION, EXIT, ManagerError } from '../lib/constants.mjs';
 import {
@@ -141,20 +142,23 @@ try {
       try { uiResolveFile(root, bad); throw new Error(`应拒绝 ${bad}`); }
       catch (e) { assert.equal(e.status, 403, bad); }
     }
-    // 符号链接拒绝
+    // 符号链接拒绝（Windows 无创建符号链接特权时按能力跳过）
     const outside = path.join(base, 'outside.txt');
     fs.writeFileSync(outside, 'o');
-    fs.symlinkSync(outside, path.join(root, 'link.txt'));
-    try { uiResolveFile(root, 'link.txt'); throw new Error('应拒绝符号链接'); }
-    catch (e) { assert.equal(e.status, 403); }
+    const fileLinkCreated = trySymlink(outside, path.join(root, 'link.txt'));
+    if (fileLinkCreated) {
+      try { uiResolveFile(root, 'link.txt'); throw new Error('应拒绝符号链接'); }
+      catch (e) { assert.equal(e.status, 403); }
+    }
     // base 经符号链接进入：词法上在 root 内、realpath 落在 root 外 → realpath 复核必须 403
     const realDir = path.join(base, 'proj-real');
     fs.mkdirSync(realDir, { recursive: true });
     fs.writeFileSync(path.join(realDir, 'ok.txt'), 'x');
     const linkBase = path.join(base, 'proj-link');
-    fs.symlinkSync(realDir, linkBase);
-    try { uiResolveFile(linkBase, 'ok.txt'); throw new Error('应拒绝 realpath 越界'); }
-    catch (e) { assert.equal(e.status, 403); }
+    if (trySymlink(realDir, linkBase, 'dir')) {
+      try { uiResolveFile(linkBase, 'ok.txt'); throw new Error('应拒绝 realpath 越界'); }
+      catch (e) { assert.equal(e.status, 403); }
+    }
   });
   check('uiFail：错误携带 status', () => {
     const e = uiFail(404, 'no');
@@ -508,13 +512,13 @@ try {
     expectErr('USAGE', () => resolveSource(lsHome, 'lsapp', 42));
   });
   check('listTree：目录优先排序、屏蔽名与符号链接、envFile 剔除', () => {
-    fs.symlinkSync(path.join(projRoot, 'ok.txt'), path.join(projRoot, 'link.txt'));
+    const linkCreated = trySymlink(path.join(projRoot, 'ok.txt'), path.join(projRoot, 'link.txt'));
     const { entries, root } = listTree(lsHome, 'lsapp');
     assert.equal(root, fs.realpathSync.native(projRoot));
     const names = entries.map((e) => e.name);
     assert.ok(names.includes('ok.txt'));
     assert.ok(names.includes('sub'));
-    assert.ok(!names.includes('link.txt'));
+    if (linkCreated) assert.ok(!names.includes('link.txt'));
     assert.ok(!names.includes('.env')); // envFile 机密防回显
     // 目录排文件前
     assert.equal(entries[0].directory, true);

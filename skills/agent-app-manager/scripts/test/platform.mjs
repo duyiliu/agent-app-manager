@@ -9,6 +9,19 @@ import { probePidfdSupport } from '../lib/python.mjs';
 export const isWindows = process.platform === 'win32';
 export const isLinux = process.platform === 'linux';
 
+// 符号链接能力探测：Windows 未开开发者模式/无创建符号链接特权时 symlinkSync 抛
+// EPERM（或 UNKNOWN）。依赖符号链接的断言按能力跳过，不把环境限制当成产品缺陷；
+// Linux/CI 正常创建，断言照常执行。其余错误（如目标已存在）继续抛出。
+export function trySymlink(target, linkPath, type) {
+  try {
+    fs.symlinkSync(target, linkPath, type);
+    return true;
+  } catch (e) {
+    if (['EPERM', 'EACCES', 'ENOSYS', 'UNKNOWN'].includes(e?.code)) return false;
+    throw e;
+  }
+}
+
 // Windows 需要 pwsh 7；Linux 需要 /proc 与可用的 Python pidfd API。
 export function hasProcessProbe() {
   if (isWindows) {

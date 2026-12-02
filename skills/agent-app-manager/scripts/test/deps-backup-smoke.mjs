@@ -19,7 +19,6 @@ const home2 = path.join(base, 'home2');
 const proj = path.join(base, 'proj');
 fs.mkdirSync(proj, { recursive: true });
 const projRoot = fs.realpathSync.native(proj);
-const nodeImage = path.basename(process.execPath);
 
 // 锁空闲屏障 + LOCK_BUSY 兜底退避统一由 lib.mjs 提供（后台 log-writer 收尾窗口会盖住下一条命令）。
 const runAt = (targetHome, args) => runManagerWithLockRetry(targetHome, args, { timeout: 120000 });
@@ -34,7 +33,11 @@ const failWith = (r, code) => {
 };
 
 fs.writeFileSync(path.join(base, 'keeper.js'), 'setInterval(() => {}, 1000);\n', 'utf8');
-const keeperCommand = `${process.execPath} ${path.join(base, 'keeper.js')}`;
+// keeper 用 exe+args 直连而非 command 模式：command 经 cmd /s /c 执行，
+// C:\Program Files\ 下含空格的 node.exe 路径不加引号会被空格截断，
+// 而嵌套引号又会被 /s /c 首尾剥引号拆坏（见 manager-smoke 的说明）——
+// 测试目标是依赖编排而非 shell 转义，直连模式无此陷阱且语义等价。
+const keeperDesc = () => ({ exe: process.execPath, args: [path.join(base, 'keeper.js')] });
 const writeDesc = (name, desc) => {
   const file = path.join(base, name);
   fs.writeFileSync(file, JSON.stringify({ root: projRoot, cwd: projRoot, mode: 'node', ...desc }), 'utf8');
@@ -45,7 +48,7 @@ const cleanup = [];
 try {
   // 1. 依赖应用：登记后停止，用于验证「依赖 STOPPED 时先行启动」。
   const depFile = writeDesc('dep.json', {
-    alias: 'dep-a', entry: 'dep', command: keeperCommand, expectedImage: nodeImage,
+    alias: 'dep-a', entry: 'dep', ...keeperDesc(),
   });
   assert.equal(ok(runAt(home, ['start-new', '--desc', depFile])).status, 'RUNNING');
   cleanup.push({ home, alias: 'dep-a' });
@@ -53,7 +56,7 @@ try {
 
   // 2. 依赖 STOPPED → 根应用启动时依赖先行启动，结果里 started 指名依赖。
   const rootFile = writeDesc('root.json', {
-    alias: 'root-b', entry: 'root', command: keeperCommand, expectedImage: nodeImage, dependsOn: ['dep-a'],
+    alias: 'root-b', entry: 'root', ...keeperDesc(), dependsOn: ['dep-a'],
   });
   const rootStart = ok(runAt(home, ['start-new', '--desc', rootFile]));
   cleanup.push({ home, alias: 'root-b' });
@@ -88,7 +91,7 @@ try {
 
   // 6. DEP_UNKNOWN：依赖别名未登记时启动前即拒绝。
   const ghostFile = writeDesc('ghost.json', {
-    alias: 'ghost-root', entry: 'ghost', command: keeperCommand, expectedImage: nodeImage, dependsOn: ['no-such-dep'],
+    alias: 'ghost-root', entry: 'ghost', ...keeperDesc(), dependsOn: ['no-such-dep'],
   });
   const ghostErr = failWith(runAt(home, ['start-new', '--desc', ghostFile]), 'DEP_UNKNOWN');
   assert.match(ghostErr.message, /no-such-dep/);
@@ -99,7 +102,7 @@ try {
   ];
   for (const [alias, deps] of batchDescs) {
     const f = writeDesc(`${alias}.json`, {
-      alias, entry: alias, command: keeperCommand, expectedImage: nodeImage,
+      alias, entry: alias, ...keeperDesc(),
       dependsOn: deps, tags: ['depbatch'],
     });
     assert.equal(ok(runAt(home, ['start-new', '--desc', f])).status, 'RUNNING');
@@ -122,7 +125,8 @@ try {
   // 7.5b 批内前置失败 → 直接/间接依赖者 SKIPPED_DEP（不盲启），退出语义沿用批次约定。
   const reg2 = JSON.parse(fs.readFileSync(regFile, 'utf8'));
   const aId = Object.keys(reg2.apps).find((id) => reg2.apps[id].alias === 'batch-a');
-  delete reg2.apps[aId].command;
+  delete reg2.apps[aId].exe;
+  delete reg2.apps[aId].args;
   fs.writeFileSync(regFile, JSON.stringify(reg2), 'utf8');
   const blocked = ok(runAt(home, ['start', '--tag', 'depbatch']));
   assert.equal(blocked.results[0].alias, 'batch-a');
@@ -132,7 +136,8 @@ try {
     assert.equal(r.error?.code, 'SKIPPED_DEP', `应为 SKIPPED_DEP：${JSON.stringify(r)}`);
   }
   assert.equal(blocked.skipped, 2, `skipped 计数异常：${JSON.stringify(blocked)}`);
-  reg2.apps[aId].command = keeperCommand;
+  reg2.apps[aId].exe = process.execPath;
+  reg2.apps[aId].args = [path.join(base, 'keeper.js')];
   fs.writeFileSync(regFile, JSON.stringify(reg2), 'utf8');
 
   // 7.5c 批内依赖环 → 整体 DEP_CYCLE，不产生半启动结果。
