@@ -41,3 +41,11 @@
 - CI 红但本机连跑绿，先看失败用例是否触碰本 PR 的改动面；`batch-stats-smoke` 的
   `crashes/dead>=1` 在 Linux 上把 SIGKILL 记成 `evidenceMissing`，是本机不易复现的 flake，
   `gh run rerun --failed` 是首选动作，不要顺手在别人 PR 里改。
+- **cezar 自动化会对每个新 issue 自动开 run**，即使已有 PR 在修同一 issue（本轮 #250 同时有
+  PR #251 和 run `87f6b94f`）。盘点时除了 `gh pr list`，还要看
+  `S:\cezar-projects\agent-app-manager\.ai\cezar\automation-log.ndjson` 的 `result":"launched"`
+  与 `runs.json` 的 running 记录，否则会漏掉"即将出现的重复 PR"。
+- `.ai/cezar/**` 在 `scripts/auto-merge-gate.mjs` 的 `PROTECTED` 列表内：这类 PR 即使 CI 全绿
+  也不该由循环自动合（等于自己改自己的门禁）。留给 owner 人工合。
+- 本会话 **Monitor 工具被权限拒绝**（don't ask 模式），等 CI 用
+  `Bash run_in_background` 的 `until [ "$(gh run view <id> --json status --jq .status)" = completed ]; do sleep 15; done`。
