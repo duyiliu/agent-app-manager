@@ -104,23 +104,32 @@ try {
     // isSafeRegularFile 的越界守卫（|| 链 / 逐段 lstat / symlink 拒绝）被翻坏时必须失败
     const outside = path.join(base, 'outside-victim.txt');
     fs.writeFileSync(outside, 'victim');
-    // home 内的符号链接（指向 base 下受害者文件）：词法上在 home 内，逐段 lstat 必须拦截
-    const linkInHome = path.join(home, 'locks', '.tmp-999-aaaa1111');
-    fs.symlinkSync(outside, linkInHome);
     const plan = {
       home, logs: [], staleLocks: [], tmpOrphans: [], skipped: [],
     };
-    plan.tmpOrphans.push({ file: outside, size: 1 }, { file: linkInHome, size: 1 });
+    plan.tmpOrphans.push({ file: outside, size: 1 });
+    let expectSkipped = 1;
+    // home 内的符号链接（指向 base 下受害者文件）：词法上在 home 内，逐段 lstat 必须拦截。
+    // Windows 无开发者模式/管理员时 symlink EPERM（unit-python-interp 同口径）：跳过链接场景，
+    // 不削弱 home 外路径拒绝这一独立断言。
+    const linkInHome = path.join(home, 'locks', '.tmp-999-aaaa1111');
+    let hasLink = false;
+    try { fs.symlinkSync(outside, linkInHome); hasLink = true; } catch { /* Windows 无权限 */ }
+    if (hasLink) {
+      plan.tmpOrphans.push({ file: linkInHome, size: 1 });
+      expectSkipped += 1;
+    }
     // 末段是目录、或中间目录已不存在：isSafeRegularFile 必须判不安全，走 skipped 而非 unlink
     const dirEntry = path.join(home, 'locks');
     const missingDirFile = path.join(home, 'no-such-dir', 'x.tmp');
     plan.tmpOrphans.push({ file: dirEntry, size: 1 }, { file: missingDirFile, size: 1 });
+    expectSkipped += 2;
     applyPrune(plan);
     assert.ok(fs.existsSync(outside));
-    assert.ok(fs.existsSync(linkInHome)); // 链接本身也保留（unlink 的是普通文件，不是 symlink 目标）
+    if (hasLink) assert.ok(fs.existsSync(linkInHome)); // 链接本身也保留（unlink 的是普通文件，不是 symlink 目标）
     assert.ok(fs.existsSync(dirEntry));
     assert.equal(plan.tmpOrphans.length, 0);
-    assert.equal(plan.skipped.length, 4);
+    assert.equal(plan.skipped.length, expectSkipped, JSON.stringify(plan.skipped));
     // lstat 抛错分支返回 false：skipped 原因必须是"路径已变化"，而非 ENOENT 兜底话术
     assert.ok(plan.skipped.some((s) => s.target === missingDirFile && s.reason.includes('路径已变化')));
   });
