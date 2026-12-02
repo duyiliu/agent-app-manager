@@ -81,11 +81,22 @@ examples/                 # 三个本地测试项目：spring-boot(18273) / pyth
 - **中文**：提交信息、文档、代码注释、CLI/UI 文案一律中文（技术标识符、命令、路径除外）。
 - **提交信息**用 Conventional Commits，scope 取模块名，正文带 issue 号：
   `feat(ui): 登记备份导出/导入入口（#142）`、`fix(manager): 退出监督、注册表覆盖、日志轮转与 pwsh 探测修复`。
-- **分支按 issue 走**：`agent/issue-<N>`，一个 issue 一个分支，改完开 PR 到 `main`。历史上批量修复用 `agent/issue-batch-fixes` / `agent/issue-batch2-fixes`。
+- **分支按 issue 走**：`issue/<号码>-<简述>`，一个 issue 一个分支，改完开 PR 到 `main`。历史上批量修复用 `agent/issue-batch-fixes` / `agent/issue-batch2-fixes`。
 - **两个远端**：`origin` = GitHub(`duyiliu/agent-app-manager`)，`gitlab` = 内网 `192.168.1.239`。推之前确认目标远端，别默认全推。
 - **改前先看 issue 列表**：`gh issue list`。当前未关 issue 集中在 UI 细节（#161–#168）、manager 健壮性（#170、#173、#174）和文档漂移（#169）。#169 是**已知的文档与实现不一致**（CI 描述、Node 版本、降频口径、design.md 合并残留）—— 引用 README 里这几项时不要当作权威。
 - 加新冒烟就放 `skills/agent-app-manager/scripts/test/`，`test-all.mjs` 会自动发现，不用登记。
 - 真实进程冒烟的 CLI 调用统一走 `test/lib.mjs` 的 `runManager*`：它先等 `home/locks` 空闲（后台 log-writer / exit-watcher 收尾），再对 `LOCK_BUSY` 做有界退避。不要在单个冒烟里另拍重试次数；人为造锁的用例用 `runManager` 绕过屏障。
+
+## 用 Orca 开发的工作流
+
+本仓库的 issue 驱动开发在 **Orca** 里完成：Orca 按 issue 开独立 worktree，Agent 在 worktree 内实现，再用 GitHub CLI 走 PR 与 CI。完整命令与前提条件见 README「GitHub 开发工作流」，此处只记 Agent 侧的约束：
+
+1. **Issue 认领 → 建工作分支**：先 `gh issue view <N>` 读正文，再让 Orca 建 worktree 并绑定该 issue：`orca worktree create --name issue-<N> --issue <N> --branch issue/<号码>-<简述> --base-branch main`。分支名必须与 README 的 `issue/<号码>-<简述>` 一致；一个 issue 一个 worktree，不要在同一个 worktree 里混多个 issue。
+2. **本地修改 → 自测**：在 Orca 给的 worktree 目录内改动，过程中跑 `npm run build` + 受影响单测，提交前跑 `npm run check`（= build + 全量冒烟）。口径见「常用命令」。
+3. **git push → GitHub PR**：`git push -u origin issue/<号码>-<简述>`，再 `gh pr create --base main --draft --title "<type>(<scope>): <摘要>（#<N>）"`。标题按 Conventional Commits，正文写清改动与验证结果，并带 issue 号。
+4. **CI 验证 → 合并**：PR 触发 `.github/workflows/ci.yml`（语法校验 + Linux 全量 + Windows 关键集，约 5 分钟）。CI 全绿、评审通过后再合并到 `main`；不绿就继续在分支上修，不要绕过。收尾用 `orca worktree rm --worktree <selector> --delete-branch` 清理 worktree 与分支。
+
+推送前确认远端：`origin` 是 GitHub，`gitlab` 是内网，不要默认全推。
 
 ## 本地验证
 
