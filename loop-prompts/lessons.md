@@ -20,3 +20,10 @@
 - 验证别人分支的冲突解决：用 `git worktree add <tmp> --detach origin/<branch>` 在
   `D:\workspace\playground\` 下隔离操作，`git merge origin/main` → `git checkout --theirs`
   取该分支版本 → 跑 build + 受影响单测 → `merge --abort` + `worktree remove`，全程不动远端。
+- **LOOP-03 负责巡检、报 issue；修复由 LOOP-01 实现**（LOOP-03 的 charter 明写「修复工作一律
+  交给 LOOP-01」）。issue #250/#AAM-Q9 即由它报出、本轮由 LOOP-01 实现为 PR #251。
+- cezar 的 `check` 节点经 `bash -lc`（本机为 WSL bash）执行；Windows git 创建的 worktree 在
+  WSL 侧记录的 `.git` 是盘符路径，git/gh 无法解析。跨盘场景必须沿用 auto-merge-gate 的
+  `GIT_DIR`/`GIT_WORK_TREE` 兜底（PR #251 的守卫脚本已内置）。
+- 新增根级 `scripts/*.mjs` 的单元测试放 `skills/agent-app-manager/scripts/test/`，
+  test-all 自动发现；从该目录 import 仓库根要用 `../../../../scripts/...`。
