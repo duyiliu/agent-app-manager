@@ -106,6 +106,10 @@ class El {
   }
   insertBefore(c, ref) { this.detachFromParent(c); c.parentNode = this; const i = ref ? this.children.indexOf(ref) : -1; if (i < 0) this.children.push(c); else this.children.splice(i, 0, c); return c; }
   remove() { const p = this.parentNode; if (p) { const i = p.children.indexOf(this); if (i >= 0) p.children.splice(i, 1); } this.parentNode = null; }
+  // 标准 Node.contains：沿 parentNode 链向上查。renderDetail 的焦点/选区保护会调它，
+  // 缺失时轮询重绘若恰逢测试临时挂 window.getSelection 的窗口即抛 box.contains is not a function（#245）。
+  contains(n) { let cur = n; while (cur) { if (cur === this) return true; cur = cur.parentNode; } return false; }
+  get parentElement() { return this.parentNode; }
   withText(t) { this._text = t; return this; }
   addEventListener(t, fn) { (this.handlers[t] ??= []).push(fn); }
   removeEventListener(t, fn) { const a = this.handlers[t]; const i = a?.indexOf(fn) ?? -1; if (i >= 0) a.splice(i, 1); }
@@ -163,6 +167,7 @@ const documentStub = {
     if (sel.startsWith('#')) { const e = byId.get(sel.slice(1)); return e ? [e] : []; }
     return allEls.filter((e) => matchEl(e, sel));
   },
+  contains: (n) => documentStub.body.contains(n) || documentStub.documentElement.contains(n),
   addEventListener(t, fn) { (this.handlers[t] ??= []).push(fn); },
   dispatch(t, ev) { for (const f of this.handlers[t] ?? []) f(ev); },
   execCommand: () => false,
