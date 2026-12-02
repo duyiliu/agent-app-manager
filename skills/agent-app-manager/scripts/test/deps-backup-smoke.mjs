@@ -19,7 +19,6 @@ const home2 = path.join(base, 'home2');
 const proj = path.join(base, 'proj');
 fs.mkdirSync(proj, { recursive: true });
 const projRoot = fs.realpathSync.native(proj);
-const nodeImage = path.basename(process.execPath);
 
 // 锁空闲屏障 + LOCK_BUSY 兜底退避统一由 lib.mjs 提供（后台 log-writer 收尾窗口会盖住下一条命令）。
 const runAt = (targetHome, args) => runManagerWithLockRetry(targetHome, args, { timeout: 120000 });
