@@ -97,6 +97,21 @@ try {
   assert.deepEqual(rotateFailedRuntime.current.logRotateFailedStreams, ['stdout'], 'runtime 应标记 stdout 轮转失败');
   assert(!rotateFailedRuntime.current.logRotated, 'rename 失败不应标记为已轮转');
 
+  // #243 竞态回归：目标一次写入本身超过 limit（等价于管道把多次写入合并成一个
+  // 超上限 chunk 的落地形态）。此时若先按「单块超限」截头再做轮转判定，rename 被阻
+  // 时超限截掉的尾部字节会被静默吞掉——「启动阶段失败轮转不得截断既有日志」的
+  // 间歇失败根因。要求：rename 失败路径上一个字节都不得截断，且必须重试轮转。
+  const oversizeBody = 'o'.repeat(1024) + 'tail-after-limit\n';
+  const oversize = await runLogger('oversize-blocked', 1024,
+    `process.stdout.write(${JSON.stringify(oversizeBody)}, () => process.exit(0));`,
+    undefined, undefined, undefined,
+    ({ outPath }) => fs.mkdirSync(`${outPath}.1`));
+  assert.equal(oversize.code, 0, '单块超限 + rename 失败不应影响 logger 与目标进程退出');
+  const oversizeContent = fs.readFileSync(oversize.outPath, 'utf8');
+  assert.equal(oversizeContent, oversizeBody, 'rename 失败时单块超限写入不得被截头丢弃（#243）');
+  const oversizeRuntime = JSON.parse(fs.readFileSync(oversize.runtimeFile, 'utf8'));
+  assert.deepEqual(oversizeRuntime.current.logRotateFailedStreams, ['stdout'], '单块超限触发轮转失败必须留证');
+
   // 启动阶段轮转失败：目标在 launchManaged 身份采集完成前写入超限数据，
   // log-writer 先落 runtime；launch 最终落账不得用旧快照覆盖失败证据。
   const startupDir = path.join(temp, 'startup-rotation');
