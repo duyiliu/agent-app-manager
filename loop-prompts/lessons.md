@@ -12,3 +12,11 @@
   测试环境修复（symlink EPERM、cmd /s 引号陷阱、.bat shim）——这类"按本机环境修测试"的
   改动曾在 #239 被明确撤回过（理由：CI 在 WSL/Linux 跑、会命中门禁保护路径）。合并前必须
   逐文件审 diff，不能只看 CI 绿。
+- **合并顺序会产生"自己造的冲突"**：#247 合入后，晚于它开出的 #249 就与 main 在同样 4 个
+  测试文件上冲突。教训：合并同主题 PR 时先看是否还有别的 open PR 改了同批文件，优先合
+  更完善的那版；发现后不要直接改别人的 cez/* 分支，在 PR 留言给出冲突解决方式并验证。
+- **本机默认 node 是 v14.21.3（fnm default）**，仓库要求 >= 20。跑构建/测试必须显式用
+  `C:\nvm4w\nodejs\node.exe`（v22.22.0），否则 `npm run build` 因语法不支持直接失败。
+- 验证别人分支的冲突解决：用 `git worktree add <tmp> --detach origin/<branch>` 在
+  `D:\workspace\playground\` 下隔离操作，`git merge origin/main` → `git checkout --theirs`
+  取该分支版本 → 跑 build + 受影响单测 → `merge --abort` + `worktree remove`，全程不动远端。
