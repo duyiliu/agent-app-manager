@@ -97,3 +97,14 @@
   是官方推荐跑法，这条会让并行结果不可信。读全量失败日志时先看失败项是否为本副本路径。
 - 判 flake 前先分辨三类：**产品缺陷**（改产品）、**测试结构性缺陷**（改断言/归属判断，
   #267/#254 这种）、**纯环境噪声**（重跑即可）。只有第三类才该用 rerun 了事。
+- **分支前缀推归属会出错**：`issue/<N>-*` 前缀不一定代表 LOOP-03/人工。本轮 #268 的
+  `issue/254-batch-stats-exit-evidence` 被我误判为 LOOP-03 产物，实际查 run 台账
+  `runs/11f524bc-*.handoff.md` 才确认是 cezar run 自己开的；而且同一 run `11f524bc` 对
+  同一 issue 建了 #268 与 #269 两个**逐字节相同**的 PR（单 run 重复 PR，比 #256 的
+  「同 issue 重复 run」更严重）。**判归属必须查 handoff/runs.json，不能只看分支名。**
+  发对比/择一评论前先核实，否则要再发一条更正（本轮已更正两次）。
+- **cezar 的 step2「修自己的 npm test 失败」会越界修别的 issue**：run 87f6b94f（#250）
+  在 step2 把 #267 的 runtime-smoke 残缺当成修复目标，worktree 里出现未提交的
+  `lib/probe.mjs`（产品代码、保护路径）改动。这类「顺手修」一旦 commit 会让 PR diff 混入
+  保护路径、膨胀审阅面。监督时除了看 runs.json 状态，还要看 running run 的 worktree
+  `git status --short` 是否有超出本 issue 范围的未提交改动——commit 前介入还来得及。
