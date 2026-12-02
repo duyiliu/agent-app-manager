@@ -65,6 +65,22 @@ const waitPhase = (alias, want, timeoutMs = 15000) => {
   }
   throw new Error(`${alias} 未在 ${timeoutMs}ms 内进入 ${want}`);
 };
+// 退出证据由 detached log-writer 在自己的 exit 事件里异步落账，与 status 把 RUNNING
+// 落成 STOPPED 分属两个进程、无先后保证；判定停止后还需给落账留一个有界窗口，
+// 否则会误读成 evidence-missing（#254 / AAM-Q12）。
+const waitExitEvidence = (alias, runId, timeoutMs = 3000) => {
+  const reg = JSON.parse(fs.readFileSync(path.join(home, 'registry.json'), 'utf8'));
+  const appId = Object.values(reg.apps).find((a) => a.alias === alias)?.appId;
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const rt = appId ? readRuntimeStrict(home, appId) : null;
+    // status 归档到 prevRuns 时仍按 runId 认领，避免把别的批次证据当成本次退出。
+    const run = [rt?.current, ...(rt?.prevRuns ?? [])].find((r) => r?.runId === runId);
+    if (run?.exit) return run.exit;
+    if (Date.now() >= deadline) return null;
+    sleep(100);
+  }
+};
 
 try {
   // ---------- status --stats / --history 统计 ----------
@@ -82,6 +98,8 @@ try {
       if (st.status !== 'RUNNING') break;
       sleep(200);
     }
+    const crashExit = waitExitEvidence('statsapp', cur.runId);
+    assert.ok(crashExit, 'status 已判定停止，但 3000ms 内未等到 log-writer 落账 exit 证据');
     const st = expectOk(run(['status', 'statsapp', '--stats']));
     const s = st.stats;
     assert.ok(s.runs >= 2, `runs>=2：${JSON.stringify(s)}`);
