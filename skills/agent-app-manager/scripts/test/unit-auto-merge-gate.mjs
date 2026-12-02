@@ -73,9 +73,14 @@ try {
   execFileSync('git', ['clone', '-q', origin, work], { stdio: 'pipe' });
   assert.equal(git(work, ['rev-parse', 'main']), c1, '前置：克隆后本地 main 应停在 c1');
   upstreamCommit('c2: 上游改 README', { 'README.md': '# repo\n\n上游新增段落。\n' });
-  upstreamCommit('c3: 上游改受保护脚本', { 'skills/x/scripts/a.mjs': 'export const a = 2;\n' });
+  const c3 = upstreamCommit('c3: 上游改受保护脚本', { 'skills/x/scripts/a.mjs': 'export const a = 2;\n' });
 
-  // 任务从上游 tip 分叉，只新增一个生产文件 + 一个测试文件。
+  // 任务从上游 tip 分叉，只新增一个生产文件 + 一个测试文件。必须先 fetch：
+  // work 里的 origin/main 还停留在克隆时的 c1，不 fetch 的话任务分支其实
+  // 是从 c1 分叉，上游提交不在任务历史里，main...HEAD 也只剩任务改动，
+  // 本 issue 的「基线落后把上游提交算进 diff」就复现不出来。
+  git(work, ['fetch', '-q', 'origin']);
+  assert.equal(git(work, ['rev-parse', 'origin/main']), c3, '前置：fetch 后 origin/main 应指到 c3');
   git(work, ['checkout', '-q', '-B', 'task', 'origin/main']);
   write(work, 'task.mjs', 'export const task = () => 42;\n');
   write(work, 'tests/task-test.mjs', "import assert from 'node:assert/strict';\nassert.equal(1, 1);\n");
@@ -85,7 +90,10 @@ try {
   check('本地 main 落后时，默认 --base main 以 origin/main 为基线并通过', () => {
     const r = gate(work);
     assert.equal(r.verdict, 'eligible:small-src', r.out);
-    assert.doesNotMatch(r.out, /Protected path/, r.out);
+    // 上游在 c2/c3 改过 README.md 与 skills/x/scripts/a.mjs，本任务都没碰：
+    // 任何一条出现在理由里就是「基线落后把上游提交算进 diff」复发了。
+    assert.doesNotMatch(r.out, /Protected path: README\.md/, r.out);
+    assert.doesNotMatch(r.out, /Protected path: skills\/x\/scripts\/a\.mjs/, r.out);
     assert.match(r.out, /Base: `origin\/main`/, r.out);
     assert.match(r.out, /2 commit\(s\) behind upstream/, r.out);
     assert.match(r.out, /Production change: 1 lines \/ 1 files/, r.out);
@@ -112,7 +120,7 @@ try {
     git(work, ['commit', '-q', '-m', '越界改动']);
     const r = gate(work);
     assert.equal(r.verdict, 'ineligible', r.out);
-    assert.match(r.out, /Protected path: skills\/x\/scripts\/a\.mjs/, r.out);
+    assert.match(r.out, /Protected path: skills\/x\/scripts\/a\.mjs \(matched skills\/\*\*\/scripts\/\*\*\)/, r.out);
     // 上游改动不得混进理由里：README.md 只在 c2 改过。
     assert.doesNotMatch(r.out, /Protected path: README\.md/, r.out);
   });
