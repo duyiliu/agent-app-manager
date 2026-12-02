@@ -4,10 +4,14 @@
  *
  * No model is consulted: every rule is computed from `git diff` and file names.
  * Exit code is ALWAYS 0 for analysis, so the workflow can read the verdict and
- * branch on it; `--merge` exits non-zero only when a merge was attempted and failed.
+ * branch on it. With `--merge` the exit code is non-zero whenever the change is
+ * not eligible, or when a merge was actually attempted and failed — so a human
+ * still gets the run for real gate failures.
  *
  * Kill switch: merging requires `.ai/cezar/auto-merge.enabled`. Without that file
- * the gate still reports, it just never merges (shadow mode).
+ * the gate still reports, it just never merges (shadow mode). In shadow mode an
+ * eligible change exits 0 — reporting the verdict is the whole job — while an
+ * ineligible change still exits non-zero to route the run to the human gate.
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -314,7 +318,14 @@ function run() {
     // Reporting is best-effort; the exit code still decides the branch.
   }
 
-  if (opts.merge && merged && !merged.ok) process.exit(1);
+  // Exit non-zero only when the verdict itself blocks the change (so the human
+  // gate still sees real failures), or when a merge was actually attempted and
+  // failed. Shadow mode ("kill switch off") is a reporting mode, not a failure:
+  // an eligible change there exits 0 and the run completes normally.
+  if (opts.merge) {
+    if (!result.verdict.startsWith('eligible')) process.exit(1);
+    if (enabled && merged && !merged.ok) process.exit(1);
+  }
 }
 
 /**
