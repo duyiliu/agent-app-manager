@@ -136,3 +136,10 @@
   `scripts/**`），只能人工合；盘点时别把它当成普通 PR 期待自动收敛。
 - **CI 全绿 ≠ 可以合**：越界 PR（如 #273）的 CI 一样会绿，因为多出来的测试文件本身能通过。
   「diff 范围与 issue 一致」这条必须靠人读文件清单，不能看 CI 结论。
+- **审 cezar 脚本类 PR 时把纯函数 import 进来实测**：比只读 diff 有说服力。#274 的
+  `defaultRunsFile(cwd)` 能否从 worktree 回到主仓库 `.ai/cezar/runs.json`、判定是否真命中，
+  一条 `node /tmp/probe.mjs`（`pathToFileURL` import + 调用导出函数）就验证了，不必起整条流水线。
+  另：`CEZ_GITHUB_NUMBER/CEZ_BRANCH/CEZ_RUN_ID/CEZ_GITHUB_REPO` 确由 cezar 注入
+  （`cezar/dist/workflows/run-env-keys.js`），审脚本时可直接对照这个文件确认环境变量名。
+- **cezar `check` 节点语义**（`graph.js:186`）：`exit 0` → pass 端口，**任何非 0 → fail 端口**
+  （不区分 exit 1/2）。脚本自己区分 1=重复/2=错误 只是日志语义，workflow 里都走 fail→blocked。
