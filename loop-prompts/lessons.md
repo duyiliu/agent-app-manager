@@ -60,3 +60,9 @@
 - cezar 同一 issue 会重复开工（#256 / AAM-Q14）：`automation-log.ndjson` 里同一个
   `githubNumber` 先 `launched` 后 `duplicate`，但 `runs.json` 里仍有多个 running。
   `maxParallel=2`，所以队列慢是正常，不要误判 worker 卡死。
+- **Monitor 仍不可用**（2026-12-02 11:25 用「不存在的 gh run id + 10s 超时」实测，仍被
+  don't-ask 模式拒绝；配置里虽已加入规则，本会话未生效）。等待事件一律用
+  `Bash run_in_background` 的 until-loop。
+- **审别人分支时不要只看工作区/HEAD 的 grep**：`git show <rev>:<path> | grep` 在 Windows
+  下可能因 CRLF/路径转换看似「无命中」。本轮 `deps-backup-smoke.mjs` 的 `nodeImage`
+  在 main 只剩 1 处声明、在 PR #258 分支已全部删除——先用导出的临时文件对比行号，再下结论。
