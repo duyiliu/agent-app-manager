@@ -143,3 +143,11 @@
   （`cezar/dist/workflows/run-env-keys.js`），审脚本时可直接对照这个文件确认环境变量名。
 - **cezar `check` 节点语义**（`graph.js:186`）：`exit 0` → pass 端口，**任何非 0 → fail 端口**
   （不区分 exit 1/2）。脚本自己区分 1=重复/2=错误 只是日志语义，workflow 里都走 fail→blocked。
+- **同一 run 被 force-push 撤回后还会再越界**：87f6b94f 的 `21b0eab`（probe.mjs）被 LOOP-03 撤回
+  后，同一 run 又把 runtime-smoke 归属以**另一份实现**推回来（`c0503a5`）。撤回只清了一次，
+  不改 prompt 边界 run 会一版一版换着写。这类「修了又犯」的 PR 要盯 `git ls-remote` 反复前移，
+  不是发一次警示就完。
+- **同一问题在多 PR 里会以不同技术路线各自实现**（#255 的 #273 vs #264 版，#267 的
+  ownerToken 父链 vs 命令行文本归属）：#275 把 #255 的三分支互斥登记成 issue，#267 正重演。
+  审这类 PR 时除标记越界，还要点出**两版的语义差异与推荐收敛到哪个入口**——否则 Owner
+  合并任意一个都会留下第二套重复逻辑。
