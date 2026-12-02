@@ -14,10 +14,14 @@ const home = path.join(base, 'home');
 // 否则真实 ~/.scenario-test/projects.json 会被测试项目污染。
 process.env.SCENARIO_TEST_HOME = path.join(base, 'scenario-test-home');
 const manager = fileURLToPath(new URL('../manager.mjs', import.meta.url));
-const cli = (...args) => {
+const cliRaw = (...args) => {
   const p = spawnSync(process.execPath, [manager, '--json', '--home', home, ...args], { encoding: 'utf8', timeout: 120000 });
   if (p.error) throw p.error;
   let result; try { result = JSON.parse(p.stdout); } catch { throw new Error(`invalid manager output: ${p.stdout} ${p.stderr}`); }
+  return { result, code: p.status };
+};
+const cli = (...args) => {
+  const { result } = cliRaw(...args);
   if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`);
   return result.data;
 };
@@ -69,7 +73,7 @@ try {
     assert((await fetch(new URL('/scenario.config.js', a.url))).ok, 'scenario-test config missing');
   }
   const same = cli('workbench', 'open', 'one-other'); assert.equal(same.pid, a.pid); assert.equal(same.url, a.url);
-  started.push('two'); const b = cli('workbench', 'open', 'two'); assert.equal(b.state, 'RUNNING', JSON.stringify(b)); assert.notEqual(b.url, a.url);
+  started.push('two'); let b = cli('workbench', 'open', 'two'); assert.equal(b.state, 'RUNNING', JSON.stringify(b)); assert.notEqual(b.url, a.url);
   // 真实 scenario-test 模式由项目内 CLI 的 projects ensure 登记；
   // fixture 模式的假 CLI 不支持该命令，由管理台按同一格式补写。两条路径都必须固定端口。
   {
@@ -81,6 +85,32 @@ try {
   assert.equal(cli('list').apps.length, 3);
   cli('workbench', 'stop', 'one'); started.splice(started.indexOf('one'), 1);
   assert.equal(cli('workbench', 'status', 'two').state, 'RUNNING');
+  // 端口冲突口径（#234）：登记端口被外部占用时 open 一律报告失败（PORT_IN_USE），
+  // 不自动顺延换端口、不改写 scenario-test 登记；释放后重开仍沿用原端口。
+  {
+    const twoPort = Number(new URL(b.url).port);
+    cli('workbench', 'stop', 'two');
+    assert.equal(cli('workbench', 'status', 'two').state, 'STOPPED');
+    const occupant = net.createServer((q, s) => s.end('occupied'));
+    await new Promise((resolve, reject) => { occupant.once('error', reject); occupant.listen(twoPort, '127.0.0.1', resolve); });
+    try {
+      const { result, code } = cliRaw('workbench', 'open', 'two');
+      assert.equal(result.ok, false, `冲突时 open 应失败：${JSON.stringify(result)}`);
+      assert.equal(code, 3, `冲突退出码应为 3（conflict），实际 ${code}`);
+      assert.equal(result.error.code, 'PORT_IN_USE', `错误码应为 PORT_IN_USE：${JSON.stringify(result.error)}`);
+      assert.match(result.error.message, /拒绝启动/, `错误信息应报告冲突拒绝：${result.error.message}`);
+      assert.equal(cli('workbench', 'status', 'two').state, 'STOPPED', '冲突失败后不应留下运行实例');
+      const registry = JSON.parse(fs.readFileSync(path.join(process.env.SCENARIO_TEST_HOME, 'projects.json'), 'utf8'));
+      const entry = Object.values(registry.projects).find((e) => e.port === twoPort);
+      assert(entry, `冲突失败后登记端口不应被改写（应为 ${twoPort}）：${JSON.stringify(Object.values(registry.projects).map((e) => e.port))}`);
+    } finally {
+      await new Promise((resolve) => occupant.close(resolve));
+    }
+    const reopened = cli('workbench', 'open', 'two');
+    assert.equal(reopened.state, 'RUNNING', JSON.stringify(reopened));
+    assert.equal(reopened.url, b.url, `释放冲突后应沿用登记端口 ${twoPort}：${reopened.url}`);
+    b = reopened; // 重开产生新进程，后续断言（INCOMPLETE pid 核验等）以新实例为准
+  }
   // 自定义目录：默认 scenario-test 缺失，通过浅扫描在项目根内发现接入目录（如 qa/scenarios）。
   const customRoot = project('custom', path.join('qa', 'scenarios'));
   // 残留的默认页面不能遮蔽完整自定义目录。

@@ -253,22 +253,18 @@ export async function cmdWorkbench(ctx, op, ref) {
     const rt = readRuntimeStrict(ctx.home, info.id);
     if (rt?.current?.phase === 'RUNNING' && verifyRun(rt.current).alive) return status(ctx.home, fresh);
     resolveUnresolvedRun(ctx.home, info.id, rt, null);
-    // 端口优先复用 scenario-test 的项目登记（新版 CLI 负责分配/顺延并回写），
-    // 旧版 CLI 或登记缺失时才退回随机端口。serve 启动时仍显式传 --port，
+    // 端口优先复用 scenario-test 的项目登记（新版 CLI 负责分配并回写），
+    // 旧版 CLI 或登记缺失时才分配空闲端口。serve 启动时仍显式传 --port，
     // 保证管理台的 expectedPort 与工作台实际端口一致，并同步回登记。
+    // 与其他命令同一口径（#234）：冲突一律报告并失败（PORT_IN_USE），
+    // 不自动顺延换端口、不改写登记——换端口由用户决定。
     const ensured = ensureScenarioProject(info);
     let port = ensured?.port ?? readScenarioProjectPort(info.config);
     if (!Number.isInteger(port)) {
       port = await freePort();
       rememberScenarioProjectPort(info, port);
     }
-    try {
-      portConflict(port, false);
-    } catch {
-      port = await freePort();
-      portConflict(port, false);
-      rememberScenarioProjectPort(info, port);
-    }
+    portConflict(port, false);
     const desc = {
       alias: `scenario-${info.id}`,
       displayName: ensured?.name ? `场景测试工作台 - ${ensured.name}` : '场景测试工作台',
