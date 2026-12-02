@@ -27,3 +27,17 @@
   `GIT_DIR`/`GIT_WORK_TREE` 兜底（PR #251 的守卫脚本已内置）。
 - 新增根级 `scripts/*.mjs` 的单元测试放 `skills/agent-app-manager/scripts/test/`，
   test-all 自动发现；从该目录 import 仓库根要用 `../../../../scripts/...`。
+
+## 2026-12-02（家机第 1 轮）
+
+- **本机 node 已变**：`node --version` = v24.19.0，直接可用，不需要 `C:\nvm4w\nodejs\node.exe`
+  （该路径已不存在）。旧教训（fnm default v14）只在 D 盘那台机器成立，引用前先 `node --version`。
+- `merge-tree --write-tree` 在 git 2.37 不支持（2.38+ 才有），本机 git 是 2.37；查冲突改用
+  隔离 worktree 里真实 `git merge`，或 `gh pr view --json mergeable`。
+- **`git show <rev>:<path>` 在 Git Bash 下会被 MSYS 路径转换破坏**（`origin/main:file` 变成
+  `origin\main;file`）。要么 `MSYS_NO_PATHCONV=1` 前缀，要么直接用 `git diff <rev> -- <path>`。
+- 同分支的并行会话：`origin/duyiliu/aam-loops-local` 可能已被别的会话推进（本轮是 LOOP-03 追加
+  lessons）。开写前先 `git fetch` + `pull --ff-only`，避免非 fast-forward 推送失败。
+- CI 红但本机连跑绿，先看失败用例是否触碰本 PR 的改动面；`batch-stats-smoke` 的
+  `crashes/dead>=1` 在 Linux 上把 SIGKILL 记成 `evidenceMissing`，是本机不易复现的 flake，
+  `gh run rerun --failed` 是首选动作，不要顺手在别人 PR 里改。
