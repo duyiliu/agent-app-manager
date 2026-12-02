@@ -49,3 +49,14 @@
   也不该由循环自动合（等于自己改自己的门禁）。留给 owner 人工合。
 - 本会话 **Monitor 工具被权限拒绝**（don't ask 模式），等 CI 用
   `Bash run_in_background` 的 `until [ "$(gh run view <id> --json status --jq .status)" = completed ]; do sleep 15; done`。
+- **`import.meta.url === new URL('file://' + argv[1])` 这种入口守卫在本机恒为 false**：
+  Windows 8.3 短路径里的 `~` 会被 `import.meta.url` 编码成 `%7E`，手拼 URL 不编码。
+  实跑 `$TEMP/...` 下 exit=0 无输出，长路径才正常执行 → 守卫 fail-open。用
+  `pathToFileURL(process.argv[1]).href`，或参照 `manager.mjs` 的 realpath 比较。
+  按 PR #251/#249 的文件判断它们是否"没生效"前，先用两种路径各跑一次。
+- **PR 变 ready 不代表可以合**：本轮 #251 被 owner 标 ready，但 #255 指出的 fail-open 会让
+  它的核心守卫在本机静默失效。`gh pr view --json isDraft` 之外还要看是否有新 issue 指向该
+  PR 的文件。合并前把「新 issue 是否命中本 PR 改动面」当成一次必查项。
+- cezar 同一 issue 会重复开工（#256 / AAM-Q14）：`automation-log.ndjson` 里同一个
+  `githubNumber` 先 `launched` 后 `duplicate`，但 `runs.json` 里仍有多个 running。
+  `maxParallel=2`，所以队列慢是正常，不要误判 worker 卡死。
