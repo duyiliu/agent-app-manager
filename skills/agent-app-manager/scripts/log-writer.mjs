@@ -330,7 +330,7 @@ function writeChunk(stream, input) {
   let fd = isOut ? outFd : errFd;
   let size = isOut ? outSize : errSize;
   const filePath = isOut ? outPath : errPath;
-  if (chunk.length > limit) chunk = chunk.subarray(chunk.length - limit);
+  const overSized = chunk.length > limit;
   if (fd == null) {
     // 此前轮转已成功移走旧文件，但创建新文件失败（标记过 rotateFailed）：
     // 懒重开——append 模式续写；仍失败则丢本 chunk 等下次再试，日志管道
@@ -346,6 +346,9 @@ function writeChunk(stream, input) {
     // 短暂占用会让 rename 失败，此时若继续 open('w') 就会把当前批次唯一的
     // 证据截断。rename 直接覆盖旧的 .1（不先删除），失败时旧证据与当前 fd
     // 都保持完整；记录失败供 status/UI 透出，后续超过上限的写入再重试轮转。
+    // 单块超限时必须先走这段轮转判定（#243）：管道可能把多次写入合并成一个
+    // 超上限 chunk，若先截头再判定，rename 被阻时既有证据与合并进来的后续
+    // 写入会被静默丢弃——「启动阶段失败轮转不得截断既有日志」出现间歇失败。
     let rotated = false;
     try {
       fs.renameSync(filePath, `${filePath}.1`);
@@ -360,6 +363,9 @@ function writeChunk(stream, input) {
       try {
         fd = fs.openSync(filePath, 'w');
         size = 0;
+        // 新文件为空文件：单块超上限时仅保留尾部 limit 字节，丢弃内容
+        // 仍在 .1 轮转文件中有界留证，当前文件不丢尾部证据。
+        if (overSized) chunk = chunk.subarray(chunk.length - limit);
         markRotated(stream);
       } catch {
         // 新文件创建失败：置空 fd 转为懒重开路径，后续日志仍可继续落盘。
