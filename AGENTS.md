@@ -57,7 +57,7 @@ skills/agent-app-manager/
     ├── lib/              # 领域模块，每个文件一件事（detect / launch / locks / logs / probe …）
     ├── manager-ui/       # 管理台页面与本地服务前端
     ├── ps/ + linux/      # 平台适配：Windows PowerShell / Linux pidfd
-    └── test/             # 20 个 .mjs：17 个进自动套件，locks-stress 手动压测，platform.mjs / lib.mjs 是辅助库
+    └── test/             # 目录下全部 .mjs 由 test-all.mjs 自动发现；SKIP 排除 platform.mjs / lib.mjs（辅助库）与 locks-stress.mjs（手动压测）
 docs/
 ├── design.md             # 跨项目管理设计与**验收基线**，改能力先读
 ├── ops/                  # 运维记录
