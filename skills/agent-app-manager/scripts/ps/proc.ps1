@@ -258,7 +258,17 @@ public static class ProcUtil {
     try {
       string v = VerifyOnHandle(h, creationFileTime, image);
       if (!v.StartsWith("OK")) return v;
-      if (!TerminateProcess(h, 137)) return Err("terminateFailed", Marshal.GetLastWin32Error());
+      if (!TerminateProcess(h, 137)) {
+        int err = Marshal.GetLastWin32Error();
+        // 核验通过后进程仍可能在 TerminateProcess 之前/之中自行退出：cmd 包装在目标
+        // 被杀后随即结束即属此竞态，此时 TerminateProcess 报 ERROR_ACCESS_DENIED(5)，
+        // 且退出时间可能尚未落定，不能用 GetProcessTimes 判断。复用同一句柄有界等待
+        // 退出信号才可靠；已退出就按 exited 上报，与 Linux pidfd 路径
+        // （ProcessLookupError → exited）保持同一语义。
+        uint w0 = WaitForSingleObject(h, (uint)Math.Max(200, Math.Min(waitMs, 2000)));
+        if (w0 == 0) return "EXITED";
+        return Err("terminateFailed", err);
+      }
       uint w = WaitForSingleObject(h, (uint)Math.Max(0, waitMs));
       return w == 0 ? "TERMINATED" : "TERMINATE_TIMEOUT";
     }
