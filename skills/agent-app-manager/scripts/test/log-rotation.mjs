@@ -112,6 +112,25 @@ try {
   const oversizeRuntime = JSON.parse(fs.readFileSync(oversize.runtimeFile, 'utf8'));
   assert.deepEqual(oversizeRuntime.current.logRotateFailedStreams, ['stdout'], '单块超限触发轮转失败必须留证');
 
+  // 单块超限 + 轮转成功（#253）：旧文件被 rename 成 .1，本 chunk 的头部从未落盘，
+  // 因此只能保留尾部 limit 字节；.1 里是轮转前的旧文件（此处为 0 字节空文件），
+  // 不能把它的存在当成「被截头部仍有副本」。
+  const oversizeSuffix = 'B'.repeat(500);
+  const oversizePrefix = 'A'.repeat(1500);
+  const oversizeTail = oversizePrefix + oversizeSuffix;
+  const oversizeRotated = await runLogger('oversize-rotated', 1024,
+    `process.stdout.write(${JSON.stringify(oversizeTail)}, () => setTimeout(() => process.exit(0), 100));`);
+  assert.equal(oversizeRotated.code, 0, '单块超限 + 轮转成功不应影响 logger 与目标进程退出');
+  const oversizeRotatedContent = fs.readFileSync(oversizeRotated.outPath, 'utf8');
+  assert.equal(oversizeRotatedContent.length, 1024, '轮转成功后当前文件应恰好为 limit 字节');
+  assert.equal(oversizeRotatedContent, oversizeTail.slice(-1024), '轮转成功后当前文件应只保留 chunk 尾部');
+  assert.equal(oversizeRotatedContent.slice(0, 524), 'A'.repeat(524), '尾部起点应落在 chunk 中部');
+  assert.equal(oversizeRotatedContent.slice(524), oversizeSuffix, 'chunk 尾部必须完整保留');
+  assert.equal(fs.statSync(`${oversizeRotated.outPath}.1`).size, 0, '.1 只保留轮转前的旧文件（空文件），不含被截头部');
+  const oversizeRotatedRuntime = JSON.parse(fs.readFileSync(oversizeRotated.runtimeFile, 'utf8'));
+  assert(oversizeRotatedRuntime.current.logRotated, '单块超限 + 轮转成功必须标记 logRotated');
+  assert(!oversizeRotatedRuntime.current.logRotateFailedStreams, '轮转成功不得标记轮转失败');
+
   // 启动阶段轮转失败：目标在 launchManaged 身份采集完成前写入超限数据，
   // log-writer 先落 runtime；launch 最终落账不得用旧快照覆盖失败证据。
   const startupDir = path.join(temp, 'startup-rotation');
