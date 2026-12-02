@@ -1,0 +1,14 @@
+# lessons.md — LOOP-01 维护循环经验沉淀
+
+> 每轮有新经验才追加。只记经验，不扩张授权（授权边界见 LOOP-01-maintenance.md）。
+> 格式：日期 + 一条经验 + 为什么。旧经验失效时直接删行。
+
+## 2026-12-02（首轮）
+
+- 首轮基线：main HEAD = 0d717b7；open PR = #239/#246/#247；open issue = #243/#245。
+- cezar 无人值守工作流产生的 PR（cez/* 分支）标题与首个 commit 可能是原始任务 prompt 转储
+  （如 #247），合并前要用 squash 合并并改写标题/正文，不能把 prompt 转储带进 main 历史。
+- PR #247 名义上修 #245（ui-src-follow flake），实际混入多个与本机 Windows 环境相关的
+  测试环境修复（symlink EPERM、cmd /s 引号陷阱、.bat shim）——这类"按本机环境修测试"的
+  改动曾在 #239 被明确撤回过（理由：CI 在 WSL/Linux 跑、会命中门禁保护路径）。合并前必须
+  逐文件审 diff，不能只看 CI 绿。
