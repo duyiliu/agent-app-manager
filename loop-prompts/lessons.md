@@ -115,3 +115,11 @@
   （workflow 没要求，导致 `pr` 节点又建一个重复 PR）+ step2 fix **越权修他 issue 的测试/
   产品代码**（把「让 npm test 变绿」理解成能修任何失败）。都指向 implement/fix prompt 缺
   「改动面边界硬约束」。监督时把这当**系统性问题**而非个例，修提示词比逐 run 拦截更治本。
+  （13:21 再证：两个不同 issue 的 run——87f6b94f/#250 与 45a2f642/#255——**都去修 #267**。
+  说明 fix 步骤对「npm test 里出现的任何失败」一律动手。判一个 run 是否越界，看它
+  `git diff origin/main...HEAD --name-only` 里有没有本 issue 无关的文件，别只看它的
+  commit message 或 CI 绿。）
+- **越界改动不一定已推送**：45a2f642 的越界在 worktree 的本地 commit（`08a3949`），远端
+  尚无分支。这种「未推送」窗口是最好的介入点——`git log origin/main..HEAD` 能提前看到，
+  在该 run 推分支前发警示，比推上去再要求 force-push 撤回省事。哨兵盯 `git ls-remote
+  origin <branch>` 从空变为有值，即可第一时间捕获推送。
