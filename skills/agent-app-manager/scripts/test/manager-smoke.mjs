@@ -739,7 +739,13 @@ try {
     + `})+'\\n');\n`);
   // 测试命令不含引号（测试路径无空格）：Node 在 Windows 会对含空格的参数再包引号并转义
   // 内部引号，与 cmd /s /c 的首尾剥引号叠加会拆坏命令——用户侧回调同理应避免依赖嵌套引号。
-  const notifyCmd = `${process.execPath} ${notifySink}`;
+  // onExit 命令经 cmd /s /c（windowsVerbatimArguments）执行：cmd /s 会剥掉命令行
+  // 最外层一对引号，含空格路径的嵌套引号无可靠写法（实测 `"<exe>" <arg>` 首引号被剥后
+  // 仍在 C:\Program 处截断）。base 目录本身无空格，用 .bat shim 承载引号——bat 文件
+  // 内部的引号不受 cmd /s 影响，这是 Windows 下唯一干净的解法。
+  const notifyBat = path.join(base, 'notify-run.bat');
+  fs.writeFileSync(notifyBat, `@echo off\r\n"${process.execPath}" "${notifySink}"\r\n`, 'utf8');
+  const notifyCmd = notifyBat;
   const readNotifies = () => (fs.existsSync(notifyOut)
     ? fs.readFileSync(notifyOut, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l))
     : []);
