@@ -73,7 +73,7 @@ nodes:
   - id: merge-gate
     type: check
     name: Auto-merge gate
-    command: "node scripts/auto-merge-gate.mjs --base main --merge > /dev/null 2>&1"
+    command: "node scripts/auto-merge-gate.mjs --base main --merge"
   - id: merge-gate-report
     type: agent
     name: Read gate verdict
@@ -90,9 +90,25 @@ nodes:
   - id: merge-gate-comment
     type: github.pr-comment
     body: "{{nodes.merge-gate-report.summary}}"
+  - id: merge-gate-report-fail
+    type: agent
+    name: Read gate verdict (fail)
+    runner: codex
+    prompt: |
+      自动合并门禁判定本次改动不可自动合并，判定结论写在当前工作目录的 .ai/cezar/auto-merge-verdict.md。
+
+      请读取该文件全文，并在你的最终消息里把全文贴出来。不要改写、不要总结、不要增删任何行。
+      只做这一件事，不修改任何文件。你的最终消息的第一行必须是该文件的第一个字符；
+      不要写任何开场白、解释或过渡句。
+
+      最后一行以 CEZ:VERDICT posted 结束。
+    verdicts: [posted]
+  - id: merge-gate-comment-fail
+    type: github.pr-comment
+    body: "{{nodes.merge-gate-report-fail.summary}}"
   - id: blocked
     type: gate.human
-    message: "实现阶段报告受阻，需要人工判断。批准或拒绝都只结束本次任务，不会合并或部署。"
+    message: "实现阶段报告受阻，需要人工判断。门禁判定原因见当前工作目录 .ai/cezar/auto-merge-verdict.md，已同步发到 PR 评论。批准或拒绝都只结束本次任务，不会合并或部署。"
   - id: end
     type: end
   - id: end-failed
@@ -167,6 +183,14 @@ edges:
   - from: merge-gate.pass
     to: merge-gate-report
   - from: merge-gate.fail
+    to: merge-gate-report-fail
+  - from: merge-gate-report-fail.posted
+    to: merge-gate-comment-fail
+  - from: merge-gate-report-fail.failed
+    to: merge-gate-comment-fail
+  - from: merge-gate-comment-fail.done
+    to: blocked
+  - from: merge-gate-comment-fail.failed
     to: blocked
   - from: merge-gate-report.posted
     to: merge-gate-comment
