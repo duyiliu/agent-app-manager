@@ -31,6 +31,10 @@ nodes:
     type: github.draft-pr
   - id: push
     type: git.push
+  - id: pr-mergeable
+    type: check
+    name: PR mergeability guard
+    command: "node scripts/unattended-pr-mergeable.mjs"
   - id: wait-ci
     type: github.wait-ci
     timeoutMs: 1800000
@@ -41,6 +45,9 @@ nodes:
     runner: codex
     prompt: |
       测试或 CI 失败。读取失败信息，做最小改动修复，不改变任务范围；不得修改 README.md 或 docs/ 下的规则文档，不得合并、不得部署。
+      只允许改动失败信息直接指向的文件；不得借机修复其他间歇失败或无关缺陷（那属于新 issue），
+      也不得在拿不到 CI 结果时凭本地结果扩大改动范围。若失败发生在与任务无关的既有用例上，
+      以 CEZ:VERDICT stuck 结束并说明，交人工判断。
       修好后运行 npm test 确认，并以 CEZ:VERDICT fixed 结束；无法定位根因时以 CEZ:VERDICT stuck 结束。
     verdicts: [fixed, stuck]
   - id: review
@@ -133,8 +140,12 @@ edges:
   - from: pr.failed
     to: blocked
   - from: push.done
-    to: wait-ci
+    to: pr-mergeable
   - from: push.failed
+    to: blocked
+  - from: pr-mergeable.pass
+    to: wait-ci
+  - from: pr-mergeable.fail
     to: blocked
   - from: wait-ci.green
     to: review
