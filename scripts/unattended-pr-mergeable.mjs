@@ -20,6 +20,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 
 const DEFAULT_POLL_MS = 5000;
 const DEFAULT_ATTEMPTS = 6;
@@ -99,7 +100,10 @@ async function main() {
   process.exit(1);
 }
 
-if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1].replace(/\\/g, '/')}`).href) {
+// 入口守卫必须用 pathToFileURL：手拼 `file://` 会把 `#` 当 fragment、`%` 当转义起点，
+// 与 import.meta.url 的百分号编码形式不相等，脚本于是静默不执行、退出码 0（AAM-Q13 / #255）。
+// 对守卫脚本而言这就是 fail-open——workflow 把「没执行」当成「可合并」，继续盲等 CI。
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch((err) => {
     process.stderr.write(`PR 可合并性守卫执行失败：${err instanceof Error ? err.message : String(err)}\n`);
     process.exit(1);
