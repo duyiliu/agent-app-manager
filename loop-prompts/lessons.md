@@ -108,3 +108,10 @@
   `lib/probe.mjs`（产品代码、保护路径）改动。这类「顺手修」一旦 commit 会让 PR diff 混入
   保护路径、膨胀审阅面。监督时除了看 runs.json 状态，还要看 running run 的 worktree
   `git status --short` 是否有超出本 issue 范围的未提交改动——commit 前介入还来得及。
+  （12:55 实证：预警后 11 分钟 87f6b94f 就把越界 commit `21b0eab` 推上去了，#264 diff
+  混入 probe.mjs 保护路径产品代码。**预警窗口很短，后台哨兵要盯 `git ls-remote` 前移**，
+  一旦前移立刻升级「diff 混入保护路径、勿合并」。）
+- **cezar 越权有两种形态，根因同源**（#270/AAM-Q23）：implement agent **越权自建 PR**
+  （workflow 没要求，导致 `pr` 节点又建一个重复 PR）+ step2 fix **越权修他 issue 的测试/
+  产品代码**（把「让 npm test 变绿」理解成能修任何失败）。都指向 implement/fix prompt 缺
+  「改动面边界硬约束」。监督时把这当**系统性问题**而非个例，修提示词比逐 run 拦截更治本。
