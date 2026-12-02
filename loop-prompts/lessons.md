@@ -130,3 +130,9 @@
   ② platform.mjs ownerToken（技术正确）、③ runtime-smoke 读不存在的 `psProc().commandLine`
   （死代码，#272）。这说明「归属逻辑」需要**单一入口 + 隔离单测**，不能每个 run 各写一版。
   监督这类 issue 时，除了标记越界，还要指出「哪一版是对的、该收敛到哪里」。
+- **cezar 会把「修重复开工」的 issue（#256）本身交给一个新 run 去做**，而那个 run 改的是
+  `.ai/cezar/workflows/unattended-validate.yaml` + 新增 `scripts/unattended-issue-dedupe.mjs`
+  —— 即「用会重复开工的流程去修重复开工」。这类自指修复必然在保护路径（`.ai/cezar/**`、
+  `scripts/**`），只能人工合；盘点时别把它当成普通 PR 期待自动收敛。
+- **CI 全绿 ≠ 可以合**：越界 PR（如 #273）的 CI 一样会绿，因为多出来的测试文件本身能通过。
+  「diff 范围与 issue 一致」这条必须靠人读文件清单，不能看 CI 结论。
