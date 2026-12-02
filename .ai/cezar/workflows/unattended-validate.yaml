@@ -1,5 +1,5 @@
 name: unattended-validate
-description: 无人值守开发验证：实现→自测→提交→草稿 PR→等 CI→失败自修→独立审查→回修→PR 评论→确定性门禁；通过即自动合并并结束，阻止则转人工。
+description: 无人值守开发验证：实现→自测（范围守卫）→提交→草稿 PR→等 CI→失败自修（仅限本任务 diff）→独立审查→回修→PR 评论→确定性门禁；通过即自动合并并结束，阻止则转人工。
 version: 2
 nodes:
   - id: start
@@ -23,7 +23,18 @@ nodes:
   - id: test
     type: check
     name: npm test
-    command: "npm test"
+    command: "node scripts/unattended-test.mjs"
+  # implement 结束后把当前 diff 记成本任务的权威范围；review 打回重做时基线随之刷新。
+  - id: scope-baseline
+    type: check
+    name: Record this task's diff as the scope baseline
+    command: "node scripts/unattended-scope.mjs --mode baseline"
+  # #263：test 失败先判「失败用例是否在本任务 diff 内」。既有 flake / 无关缺陷的失败
+  # 不进 fix（fix 会顺手修进当前 PR，把纯改动拖成越界提交），直接 blocked。
+  - id: test-scope
+    type: check
+    name: Failing tests are in this task's diff
+    command: "node scripts/unattended-scope.mjs --mode failures"
   - id: commit
     type: git.commit
     message: "cezar: implement task"
@@ -41,8 +52,20 @@ nodes:
     runner: codex
     prompt: |
       测试或 CI 失败。读取失败信息，做最小改动修复，不改变任务范围；不得修改 README.md 或 docs/ 下的规则文档，不得合并、不得部署。
+
+      #263 的范围硬约束：
+      - 只允许改动本任务 diff 已经涉及的文件（`git diff --name-only <base>` 列出的文件）。
+      - 任何「与任务无关的既有间歇失败」（例如本任务没碰过的 windows-tree-smoke、ui-smoke、
+        deps-backup-smoke 之类）一律不要修、不要重试、不要放宽断言、不要改测试环境假设；
+        遇到这类失败直接以 CEZ:VERDICT stuck 结束，交由人工开新 issue。
+      - 不要为了让测试变绿而新增、删除或改写与失败无关的测试文件。
       修好后运行 npm test 确认，并以 CEZ:VERDICT fixed 结束；无法定位根因时以 CEZ:VERDICT stuck 结束。
     verdicts: [fixed, stuck]
+  # #263：fix 的改动必须仍落在本任务 diff 内，否则不得进入 commit/PR。
+  - id: fix-scope
+    type: check
+    name: Fix stayed inside this task's diff
+    command: "node scripts/unattended-scope.mjs --mode changes"
   - id: review
     type: agent
     name: Independent review
@@ -111,13 +134,21 @@ edges:
   - from: start
     to: implement
   - from: implement.finish
+    to: scope-baseline
+  - from: scope-baseline.pass
     to: test
+  - from: scope-baseline.fail
+    to: blocked
   - from: implement.blocked
     to: blocked
   - from: test.pass
     to: commit
   - from: test.fail
+    to: test-scope
+  - from: test-scope.pass
     to: test-loop
+  - from: test-scope.fail
+    to: blocked
   - from: test-loop.repeat
     to: fix
   - from: test-loop.exhausted
@@ -149,7 +180,11 @@ edges:
   - from: wait-ci.failed
     to: blocked
   - from: fix.fixed
+    to: fix-scope
+  - from: fix-scope.pass
     to: test
+  - from: fix-scope.fail
+    to: blocked
   - from: fix.stuck
     to: blocked
   - from: review.approve
