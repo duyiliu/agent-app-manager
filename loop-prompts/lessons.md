@@ -86,3 +86,8 @@
 - **`git.sync-base` 不能替代 #259 的修复**：cezar 的 `syncWithBase` 执行 `git merge
   <remote>/<base>`，把上游并进任务分支，但**不移动 worktree 的本地 `main`**；门禁比的是
   `main...HEAD`（锚点 merge-base），所以上游改动照样进 diff。修 #259 必须改门禁基线本身。
+- 审「修 flake」的 PR 要看它是否只放宽阈值：本轮 #268 是加了**按 runId 的有界等待**并在超时
+  时断言失败（`waitExitEvidence`），不是把 `crashes>=1` 改松——这是合格修法。反之若只是
+  加 sleep / 放宽断言，应要求改回。
+- 与本循环并行工作的 LOOP-03 也会开 PR（`issue/254-*`、`issue/250-*` 这类前缀），不是 cezar
+  的 `cez/*`。盘点 PR 时别把这类当成无人值守产物去核对 `runs.json`。
