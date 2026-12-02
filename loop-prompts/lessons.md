@@ -123,3 +123,10 @@
   尚无分支。这种「未推送」窗口是最好的介入点——`git log origin/main..HEAD` 能提前看到，
   在该 run 推分支前发警示，比推上去再要求 force-push 撤回省事。哨兵盯 `git ls-remote
   origin <branch>` 从空变为有值，即可第一时间捕获推送。
+  （13:30 实证：45a2f642 警示后仍推了，开出 PR #273，6 文件含 #267。**cezar 的 run 不会读
+  我们发的 issue 评论再决定推不推**——警示只对 Owner 有效，别指望它拦住 run。真正拦住要靠
+  Owner 改 prompt 或 force-push 撤回。）
+- **同一 issue 的越界会反复以不同形态出现**（#267 三次）：① probe.mjs 透传（被撤回）、
+  ② platform.mjs ownerToken（技术正确）、③ runtime-smoke 读不存在的 `psProc().commandLine`
+  （死代码，#272）。这说明「归属逻辑」需要**单一入口 + 隔离单测**，不能每个 run 各写一版。
+  监督这类 issue 时，除了标记越界，还要指出「哪一版是对的、该收敛到哪里」。
