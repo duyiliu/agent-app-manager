@@ -80,3 +80,9 @@
 - cezar 的 `graph.js` 节点表可以离线核对 workflow 用的节点是否存在（本轮 `git.sync-base`
   确认存在，ports `done/conflict/failed`）；`type: check` 的端口是 `pass/fail`、outputs
   `exitCode/output`，模板里用 `{{nodes.<id>.output}}`。
+- **LOOP-03 与本循环并行工作**：LOOP-03 也在看同一批 PR（本轮它在 #264 贴了被它自己用
+  `./tmp-audit` 目录推到远端的临时仓库复现）。发评论前先读 PR/issue 已有的最新评论，避免
+  重复劳动或给出互相矛盾的建议——两边结论一致时要交叉引用，而不是各写一份。
+- **`git.sync-base` 不能替代 #259 的修复**：cezar 的 `syncWithBase` 执行 `git merge
+  <remote>/<base>`，把上游并进任务分支，但**不移动 worktree 的本地 `main`**；门禁比的是
+  `main...HEAD`（锚点 merge-base），所以上游改动照样进 diff。修 #259 必须改门禁基线本身。
