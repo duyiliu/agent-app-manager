@@ -8,10 +8,19 @@
  *
  * Kill switch: merging requires `.ai/cezar/auto-merge.enabled`. Without that file
  * the gate still reports, it just never merges (shadow mode).
+ *
+ * Base: the diff is measured against the *upstream* ref, not whatever the local
+ * branch happens to point at. A cezar worktree keeps a local `main` frozen at the
+ * moment it was created, so `main...HEAD` counts every upstream commit merged
+ * since then — and a protected path touched upstream (docs, README, skills/**)
+ * then blocks a task that never touched it. `--base main` is therefore resolved
+ * to `origin/main` and fetched first; a fetch failure or a local base that
+ * diverged from its upstream is a blocking reason instead of a silent
+ * mismeasurement (`--no-fetch` opts into measuring the existing ref on purpose).
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 
 const PROTECTED = [
   '.github/**',
@@ -88,14 +97,123 @@ function globToRegExp(glob) {
 const PROTECTED_RES = PROTECTED.map((g) => ({ glob: g, re: globToRegExp(g) }));
 
 function parseArgs(argv) {
-  const opts = { base: 'main', merge: false, cwd: process.cwd() };
+  const opts = { base: 'main', merge: false, fetch: true, out: null, cwd: process.cwd() };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--merge') opts.merge = true;
     else if (a === '--base') opts.base = argv[++i];
+    else if (a === '--no-fetch') opts.fetch = false;
+    else if (a === '--fetch') opts.fetch = true;
+    else if (a === '--out') opts.out = resolve(argv[++i]);
     else if (a === '--cwd') opts.cwd = resolve(argv[++i]);
   }
   return opts;
+}
+
+function gitOk(cwd, args) {
+  try {
+    execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe', env: gitEnv(cwd) });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function remoteNames(cwd) {
+  try {
+    return new Set(git(['remote'], cwd).split('\n').map((s) => s.trim()).filter(Boolean));
+  } catch {
+    return new Set();
+  }
+}
+
+/** `origin/main` -> { remote: 'origin', branch: 'main' }; anything else -> null. */
+function splitRemoteRef(cwd, ref) {
+  const m = /^([^/]+)\/(.+)$/.exec(ref ?? '');
+  if (!m) return null;
+  return remoteNames(cwd).has(m[1]) ? { remote: m[1], branch: m[2] } : null;
+}
+
+/** Upstream of a local branch, e.g. `main` -> `origin/main`; null when unset. */
+function upstreamOf(cwd, branch) {
+  try {
+    const out = git(['for-each-ref', '--format=%(upstream:short)', `refs/heads/${branch}`], cwd).trim();
+    return out || null;
+  } catch {
+    return null;
+  }
+}
+
+function tryFetch(cwd, remote, branch) {
+  try {
+    execFileSync('git', ['fetch', '--no-tags', '--quiet', remote, branch], {
+      cwd,
+      encoding: 'utf8',
+      stdio: 'pipe',
+      timeout: 30000,
+      env: gitEnv(cwd),
+    });
+    return { ok: true };
+  } catch (err) {
+    const msg = `${err.stderr ?? ''}${err.stdout ?? ''}`.trim() || err.message;
+    return { ok: false, error: msg.split('\n')[0] };
+  }
+}
+
+/**
+ * Turn the requested base into the ref the diff must be measured against.
+ * A local branch with an upstream resolves to that upstream (and is fetched
+ * first, so a stale local `main` can never inflate the task diff).
+ */
+function resolveBase(cwd, requested, { fetch }) {
+  const notes = [];
+  const problems = [];
+  let ref = requested;
+  let drift;
+
+  if (!splitRemoteRef(cwd, requested)) {
+    const upstream = upstreamOf(cwd, requested);
+    if (upstream && splitRemoteRef(cwd, upstream)) {
+      drift = { local: requested, upstream };
+      ref = upstream;
+    } else if (!gitOk(cwd, ['rev-parse', '--verify', `refs/heads/${requested}`])
+      && gitOk(cwd, ['rev-parse', '--verify', `refs/remotes/origin/${requested}`])) {
+      // 本地没有该分支（例如只 checkout 了远端 ref）：直接用 origin/<base>。
+      ref = `origin/${requested}`;
+      notes.push(`Local branch ${requested} does not exist; using ${ref}`);
+    }
+  }
+
+  const split = splitRemoteRef(cwd, ref);
+  let fetched;
+  if (split && fetch) {
+    fetched = tryFetch(cwd, split.remote, split.branch);
+    if (fetched.ok) notes.push(`Fetched ${split.remote} ${split.branch} before measuring the diff`);
+    else {
+      // A stale remote-tracking ref re-creates exactly the bug this resolution
+      // removes, so an unverified base is a blocking reason rather than a note.
+      problems.push(
+        `Base unverified: git fetch ${split.remote} ${split.branch} failed (${fetched.error}) — rerun with --no-fetch to measure against the existing ${ref} on purpose`,
+      );
+    }
+  }
+
+  // Drift is judged after the fetch: comparing against a stale remote-tracking
+  // ref would hide exactly the staleness this resolution exists to remove.
+  if (drift) {
+    if (!gitOk(cwd, ['merge-base', '--is-ancestor', drift.local, drift.upstream])) {
+      problems.push(
+        `Base drift: local ${drift.local} is not an ancestor of ${drift.upstream} — refusing to measure against a diverged base`,
+      );
+    }
+    drift.behind = Number(git(['rev-list', '--count', `${drift.local}..${drift.upstream}`], cwd).trim());
+    if (drift.behind > 0) {
+      notes.push(`Base ${drift.local} -> ${drift.upstream}: local branch is ${drift.behind} commit(s) behind upstream`);
+    }
+  }
+
+  const sha = git(['rev-parse', '--verify', `${ref}^{commit}`], cwd).trim();
+  return { ref, sha, notes, problems, drift, fetched };
 }
 
 function collectDiff(cwd, base) {
@@ -237,13 +355,14 @@ function mergePr(cwd, number, sha) {
   }
 }
 
-function render({ verdict, reasons, notes, prodLines, prodFiles }, { mergeEnabled, merged }) {
+function render({ verdict, reasons, notes, prodLines, prodFiles }, { mergeEnabled, merged, base }) {
   const lines = [];
   const ok = verdict.startsWith('eligible');
   lines.push(`## Auto-merge gate: ${ok ? 'PASS (eligible)' : 'BLOCKED (not eligible)'}`);
   lines.push('');
   lines.push(`Verdict: \`${verdict}\``);
   lines.push('');
+  if (base) lines.push(`- Base: \`${base.ref}\` (${base.sha.slice(0, 8)}), diff range \`${base.ref}...HEAD\``);
   lines.push(`- Production change: ${prodLines} lines / ${prodFiles} files (limits: ${MAX_PROD_LINES} / ${MAX_PROD_FILES})`);
   for (const n of notes) lines.push(`- ${n}`);
   if (reasons.length) {
@@ -270,8 +389,15 @@ function run() {
   const opts = parseArgs(process.argv.slice(2));
   const cwd = opts.cwd;
   const repoRoot = findRepoRoot(cwd);
-  const files = collectDiff(cwd, opts.base);
+  const base = resolveBase(cwd, opts.base, { fetch: opts.fetch });
+  const files = collectDiff(cwd, base.ref);
   const result = evaluate(files);
+  // Base-resolution findings are part of the verdict: a diverged base is a
+  // blocking reason (we cannot tell task changes from upstream ones), while a
+  // stale local branch that we redirected to upstream is only a note.
+  result.reasons.unshift(...base.problems);
+  result.notes.push(...base.notes);
+  if (base.problems.length > 0 && result.verdict !== 'ineligible') result.verdict = 'ineligible';
   const enabled = killSwitchOn(repoRoot);
 
   let merged;
@@ -293,7 +419,7 @@ function run() {
     }
   }
 
-  const report = render(result, { mergeEnabled: enabled, merged });
+  const report = render(result, { mergeEnabled: enabled, merged, base });
   emit(report);
   emit('');
   emit(`CEZ_GATE=${result.verdict}`);
@@ -307,9 +433,14 @@ function run() {
     // Written into this run's own worktree, so parallel runs never collide. Cezar
     // treats check-generated paths as verification residue and keeps them out of
     // later autosaves.
-    const outDir = join(cwd, '.ai', 'cezar');
+    const outDir = opts.out ?? join(cwd, '.ai', 'cezar');
+    mkdirSync(outDir, { recursive: true });
     writeFileSync(join(outDir, 'auto-merge-verdict.md'), `${report}\n`, 'utf8');
-    writeFileSync(join(outDir, 'auto-merge-verdict.json'), `${JSON.stringify({ ...result, mergeEnabled: enabled }, null, 2)}\n`, 'utf8');
+    writeFileSync(
+      join(outDir, 'auto-merge-verdict.json'),
+      `${JSON.stringify({ ...result, base: { ref: base.ref, sha: base.sha }, mergeEnabled: enabled }, null, 2)}\n`,
+      'utf8',
+    );
   } catch {
     // Reporting is best-effort; the exit code still decides the branch.
   }

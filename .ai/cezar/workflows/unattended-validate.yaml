@@ -73,7 +73,11 @@ nodes:
   - id: merge-gate
     type: check
     name: Auto-merge gate
-    command: "node scripts/auto-merge-gate.mjs --base main --merge > /dev/null 2>&1"
+    # 基线必须是上游 ref：worktree 里的本地 main 停在创建时刻，用 main 做 diff
+    # 会把上游已合入的提交（常含 docs/README/skills 等受保护路径）算进本任务，
+    # 造成假阳性 blocking（#259）。门禁自身也会把 main 解析成 origin/main 并先
+    # fetch，这里显式写出是为了让工作流可读。
+    command: "node scripts/auto-merge-gate.mjs --base origin/main --merge > /dev/null 2>&1"
   - id: merge-gate-report
     type: agent
     name: Read gate verdict
