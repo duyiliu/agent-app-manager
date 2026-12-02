@@ -878,6 +878,21 @@ try {
     if (!killTree(p, base)) cleanupFailures.push(p); // 多数情况是 wrapper 先死；最终由下方残留断言判定
   }
   if (cleanupFailures.length) console.log(`  note 清理未命中（进程可能已退出）：${cleanupFailures.join(', ')}`);
+  // killTree 的归属自证要求命令行或映像路径含本测试目录。但两类后代不满足：
+  // 1) tree-parent.js 用 detached+unref spawn 的 node -e 后代（cmdtree 场景故意留下的孤儿）；
+  // 2) 歧义场景 two.js 的 node -e 子进程（父被 cleanup-wrapper/上述清理终止后成孤儿）。
+  // 这些 PID 是测试在各场景里亲自记录进 strayPids 的，归属证据是记录本身，
+  // 不需要路径自证。按采集身份精确终止，避免孤儿污染后续轮次与宿主机。
+  for (const p of [...new Set(strayPids)].filter(Boolean)) {
+    try {
+      const cap = psProc('capture', { id: p });
+      if (cap.result !== 'ok') continue; // 已退出或 PID 已复用核验不上
+      const t = psProc('terminate', { id: p, creationFileTime: cap.creationFileTime, image: cap.image });
+      if (!['terminated', 'exited', 'notfound'].includes(t.result)) {
+        console.log(`  note 孤儿后代清理失败 pid=${p}：${JSON.stringify(t)}`);
+      }
+    } catch { /* best effort，最终由残留断言判定 */ }
+  }
   // 进程退出后句柄释放需要一点时间：轮询删除，仍失败则显式报告（不静默）
   let removed = false;
   for (let i = 0; i < 20 && !removed; i++) {
