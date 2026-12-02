@@ -17,9 +17,11 @@ import { persistableDiscovery } from '../lib/launch.mjs';
 // 受管启动会自动拉起 manager ui（默认 8199）；冒烟默认关闭，自动拉起由 ui-autostart-smoke 专项覆盖。
 if (process.env.AAM_NO_UI == null) process.env.AAM_NO_UI = '1';
 
-// sleep 30 必须带词边界：裸写会误匹配 sleep 300 / sleep 3000 等宿主机无关进程，
-// 残留断言随之虚假失败。\b 在 JS（Linux ps 侧）与 PowerShell -match（Windows 侧）语义一致。
-const processPattern = 'two\\.js|srv\\.js|multi\\.js|lsn\\.js|crash\\.js|stable\\.js|clean\\.js|cmd-crash\\.js|npm-cli\\.js run dev|setInterval|sleep 30\\b';
+// sleep 30 必须带行尾锚定：裸写会误匹配 sleep 300 / sleep 3000；只加 \b 又会命中
+// 宿主机监控循环的 `while :; do …; sleep 30; done`（\b 落在 `30` 与 `;` 之间）。
+// 夹具命令行以 sleep 30 结尾（cmd /d /s /c sleep 30），循环形态其后还有 `; done`。
+// `$` 在 JS（Linux ps 侧）与 PowerShell -match（Windows 侧）均为行尾，语义一致。
+const processPattern = 'two\\.js|srv\\.js|multi\\.js|lsn\\.js|crash\\.js|stable\\.js|clean\\.js|cmd-crash\\.js|npm-cli\\.js run dev|setInterval|sleep 30\\s*$';
 const existingProcesses = new Map(findProcesses(processPattern).filter((pid) => pid !== process.pid).map((pid) => {
   try { const info = psProc('capture', { id: pid }); return [pid, info.result === 'ok' ? info.creationFileTime : null]; }
   catch { return [pid, null]; }
@@ -31,6 +33,11 @@ function isExistingProcess(pid) {
   try { const info = psProc('capture', { id: pid }); return info.result === 'ok' && info.creationFileTime === creation; }
   catch { return false; }
 }
+// detached 后代孤儿归属判断：tree-parent.js 的 `node -e "setInterval(()=>{},1000)"` 与
+// two.js 的 `node -e setInterval(()=>{},1e3)` 命令行都不带脚本路径，无法用目录归属。
+// 这两行脚本文本是本冒烟独有（其他冒烟/真实应用不会用同样的 setInterval 单行），
+// 命中即视为本轮产物；冒烟开始前已存在的同形态进程已被 existingProcesses 排除。
+const orphanScriptPattern = /-e\s+"?setInterval\(\(\)=>\{\},(1000|1e3)\)/i;
 const base = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-runtime-smoke-'));
 const home = path.join(base, 'home');
 const projNode = path.join(base, 'node-app');
@@ -878,6 +885,41 @@ try {
     if (!killTree(p, base)) cleanupFailures.push(p); // 多数情况是 wrapper 先死；最终由下方残留断言判定
   }
   if (cleanupFailures.length) console.log(`  note 清理未命中（进程可能已退出）：${cleanupFailures.join(', ')}`);
+  // 竞态收尾：上面的单帧清理快照抓不到「终止瞬间才 spawn 出来」的后代——two.js 的孙进程、
+  // tree-parent.js 延迟 10s 的 detached 子进程（命令行只有 -e setInterval，不带路径）都可能
+  // 在 killTree 枚举之后才落生，成为无属主孤儿。归属收窄两条：命令行落在本次临时目录
+  // （经 Get-Item 展开长名，消除 8.3 短名/长名不一致），或命中本冒烟夹具独有的 -e 单行脚本。
+  // 每轮先终止再重新扫描，覆盖延迟 spawn 窗口；全程只读命令行，不触碰外机进程。
+  if (isWindows) {
+    const baseRefs = [base.toLowerCase()];
+    try {
+      const expanded = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command',
+        `(Get-Item -LiteralPath '${base.replace(/'/g, "''")}').FullName`], { encoding: 'utf8', timeout: 10000 });
+      if (expanded.status === 0 && expanded.stdout.trim()) baseRefs.push(expanded.stdout.trim().toLowerCase());
+    } catch { /* 长名展开失败退回原始 base */ }
+    const listMatches = () => {
+      const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command',
+        `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match '${processPattern}' -and $_.CommandLine -notmatch 'Get-CimInstance' } | ForEach-Object { [string]$_.ProcessId + [char]9 + $_.CommandLine }`],
+        { encoding: 'utf8', timeout: 20000 });
+      if (r.status !== 0 || !r.stdout) return [];
+      return r.stdout.trim().split(/\r?\n/).filter(Boolean).map((line) => {
+        const tab = line.indexOf('\t');
+        return { pid: Number(line.slice(0, tab)), cmdline: line.slice(tab + 1) };
+      }).filter((row) => Number.isInteger(row.pid) && row.pid !== process.pid && !isExistingProcess(row.pid)
+        && (baseRefs.some((ref) => row.cmdline.toLowerCase().includes(ref)) || orphanScriptPattern.test(row.cmdline)));
+    };
+    for (let round = 0; round < 5; round++) {
+      const born = listMatches();
+      if (!born.length) break;
+      for (const { pid } of born) {
+        try {
+          const info = psProc('capture', { id: pid });
+          if (info.result === 'ok') psProc('terminate', { id: pid, creationFileTime: info.creationFileTime, image: info.image });
+        } catch { /* best effort */ }
+      }
+      await wait(500);
+    }
+  }
   // 进程退出后句柄释放需要一点时间：轮询删除，仍失败则显式报告（不静默）
   let removed = false;
   for (let i = 0; i < 20 && !removed; i++) {

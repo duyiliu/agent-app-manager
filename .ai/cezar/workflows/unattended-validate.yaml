@@ -4,6 +4,20 @@ version: 2
 nodes:
   - id: start
     type: start
+  - id: sync-base
+    type: git.sync-base
+  - id: resolve-sync-conflict
+    type: agent
+    name: Resolve base sync conflict
+    runner: codex
+    prompt: |
+      开工前与最新 main 同步时产生冲突，冲突文件：
+      {{nodes.sync-base.conflicts}}
+
+      请解决冲突完成合并（git add + git commit），不得改动任务范围之外的文件，
+      不得修改 README.md 或 docs/ 下的规则文档。
+      解决完成以 CEZ:VERDICT resolved 结束；无法安全解决时以 CEZ:VERDICT blocked 结束。
+    verdicts: [resolved, blocked]
   - id: implement
     type: agent
     name: Implement
@@ -31,6 +45,10 @@ nodes:
     type: github.draft-pr
   - id: push
     type: git.push
+  - id: pre-ci-mergeable
+    type: check
+    name: PR mergeable check
+    command: "node scripts/unattended-pr-mergeable.mjs"
   - id: wait-ci
     type: github.wait-ci
     timeoutMs: 1800000
@@ -41,6 +59,10 @@ nodes:
     runner: codex
     prompt: |
       测试或 CI 失败。读取失败信息，做最小改动修复，不改变任务范围；不得修改 README.md 或 docs/ 下的规则文档，不得合并、不得部署。
+
+      严格约束：只修改失败信息直接指向的文件/模块；不得做与失败无关的「顺手」改动。
+      如果没有可用的 CI/测试失败信息（例如 CI 未运行），不得凭本地猜测扩大改动范围；
+      此时以 CEZ:VERDICT stuck 结束并说明缺少失败信号，而不是自行寻找「可疑」代码修改。
       修好后运行 npm test 确认，并以 CEZ:VERDICT fixed 结束；无法定位根因时以 CEZ:VERDICT stuck 结束。
     verdicts: [fixed, stuck]
   - id: review
@@ -109,7 +131,17 @@ nodes:
     max: 2
 edges:
   - from: start
+    to: sync-base
+  - from: sync-base.done
     to: implement
+  - from: sync-base.conflict
+    to: resolve-sync-conflict
+  - from: sync-base.failed
+    to: implement
+  - from: resolve-sync-conflict.resolved
+    to: implement
+  - from: resolve-sync-conflict.blocked
+    to: blocked
   - from: implement.finish
     to: test
   - from: implement.blocked
@@ -133,8 +165,12 @@ edges:
   - from: pr.failed
     to: blocked
   - from: push.done
-    to: wait-ci
+    to: pre-ci-mergeable
   - from: push.failed
+    to: blocked
+  - from: pre-ci-mergeable.pass
+    to: wait-ci
+  - from: pre-ci-mergeable.fail
     to: blocked
   - from: wait-ci.green
     to: review
