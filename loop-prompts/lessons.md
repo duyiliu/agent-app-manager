@@ -73,3 +73,10 @@
   `--base origin/main` 并先 `git fetch`。
 - 复跑 cezar worktree 里的脚本要用 `GIT_DIR=<worktree>/.git GIT_WORK_TREE=<worktree>`，
   否则 Windows 下从别的 cwd 调用 git 会找不到工作树。
+- **同一 issue 的重复 run 会产出重复 PR 且互相冲突**：#250 同时有 #251（人工/Orca 版本，ready）
+  与 #264（cezar run `87f6b94f`），都改 `.ai/cezar/workflows/unattended-validate.yaml` 并都新增
+  同名脚本。不要分别审完就各说各话——先出对比表（覆盖度/审阅状态/共同缺陷），在两边 PR 与
+  issue 上给出"只留一个"的建议，交给 Owner 选。
+- cezar 的 `graph.js` 节点表可以离线核对 workflow 用的节点是否存在（本轮 `git.sync-base`
+  确认存在，ports `done/conflict/failed`）；`type: check` 的端口是 `pass/fail`、outputs
+  `exitCode/output`，模板里用 `{{nodes.<id>.output}}`。
