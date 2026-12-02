@@ -83,7 +83,7 @@ examples/                 # 三个本地测试项目：spring-boot(18273) / pyth
   `feat(ui): 登记备份导出/导入入口（#142）`、`fix(manager): 退出监督、注册表覆盖、日志轮转与 pwsh 探测修复`。
 - **分支按 issue 走**：`issue/<号码>-<简述>`，一个 issue 一个分支，改完开 PR 到 `main`。历史上批量修复用 `agent/issue-batch-fixes` / `agent/issue-batch2-fixes`。
 - **两个远端**：`origin` = GitHub(`duyiliu/agent-app-manager`)，`gitlab` = 内网 `192.168.1.239`。推之前确认目标远端，别默认全推。
-- **改前先看 issue 列表**：`gh issue list`。当前未关 issue 集中在 UI 细节（#161–#168）、manager 健壮性（#170、#173、#174）和文档漂移（#169）。#169 是**已知的文档与实现不一致**（CI 描述、Node 版本、降频口径、design.md 合并残留）—— 引用 README 里这几项时不要当作权威。
+- **改前先看 issue 列表**：动手前先 `gh issue list`（需要细节再 `gh issue view <N>`）确认当前未关项，按 label 或关键词查询，不要凭记忆补全。本文档**不写死 issue 编号**——写死的清单会随 issue 关闭立即过期（#261 即此教训）。
 - 加新冒烟就放 `skills/agent-app-manager/scripts/test/`，`test-all.mjs` 会自动发现，不用登记。
 - 真实进程冒烟的 CLI 调用统一走 `test/lib.mjs` 的 `runManager*`：它先等 `home/locks` 空闲（后台 log-writer / exit-watcher 收尾），再对 `LOCK_BUSY` 做有界退避。不要在单个冒烟里另拍重试次数；人为造锁的用例用 `runManager` 绕过屏障。
 
