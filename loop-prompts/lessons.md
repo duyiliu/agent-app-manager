@@ -66,3 +66,10 @@
 - **审别人分支时不要只看工作区/HEAD 的 grep**：`git show <rev>:<path> | grep` 在 Windows
   下可能因 CRLF/路径转换看似「无命中」。本轮 `deps-backup-smoke.mjs` 的 `nodeImage`
   在 main 只剩 1 处声明、在 PR #258 分支已全部删除——先用导出的临时文件对比行号，再下结论。
+- **cezar run 的 worktree 里本地 `main` 是旧快照**（`e1d800df` 里 `main = d5fcb9b`，
+  `origin/main = a25487b`，差 7 个提交）。`auto-merge-gate.mjs --base main` 因此把上游
+  已合提交算成本次任务 diff，判 `Protected path` 假阳性（#259 / AAM-Q16）。**读 cezar 的
+  verdict 时先确认它用的基线**，别把 `ineligible` 当成"PR 越界"；自己复跑时用
+  `--base origin/main` 并先 `git fetch`。
+- 复跑 cezar worktree 里的脚本要用 `GIT_DIR=<worktree>/.git GIT_WORK_TREE=<worktree>`，
+  否则 Windows 下从别的 cwd 调用 git 会找不到工作树。
