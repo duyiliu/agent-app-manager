@@ -22,4 +22,6 @@ curl --fail "http://127.0.0.1:18275/api/hello?name=Runner"
 curl --fail -X POST "http://127.0.0.1:18275/api/logs?level=WARN"
 ```
 
+上面的命令按 bash（Linux）写法给出。Windows PowerShell 5.1 会把 `curl` 解析为 `Invoke-WebRequest` 别名，不认识 `--fail` / `-X`；请在 PowerShell 中改用系统自带的 `curl.exe` 执行同样的命令。
+
 健康接口返回状态、应用名、PID 和时间；问候接口返回文本及版本；日志接口支持 `INFO`、`WARN`、`ERROR`，其他级别返回 400。代码变更后需重新启动，默认不启用自动重载。
