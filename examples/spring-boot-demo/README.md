@@ -46,6 +46,8 @@ curl --fail -X POST 'http://127.0.0.1:18273/api/logs?level=WARN'
 curl --fail -X POST 'http://127.0.0.1:18273/api/logs?level=ERROR'
 ```
 
+上面的命令按 bash（Linux）写法给出。Windows PowerShell 5.1 会把 `curl` 解析为 `Invoke-WebRequest` 别名，不认识 `--fail` / `-X`；请在 PowerShell 中改用系统自带的 `curl.exe` 执行同样的命令。
+
 - `GET /api/health`：返回 `status=UP`、应用名、PID 和时间。
 - `GET /api/hello?name=Runner`：返回问候语和 `version`，可用来验证热加载。
 - `POST /api/logs?level=INFO|WARN|ERROR`：产生固定示例日志；ERROR 附带刻意构造的异常堆栈，但不终止应用。
